@@ -4,9 +4,8 @@ import copy
 import json
 from datetime import UTC, datetime
 
-from external_sources.enrichment.detail import DetailResult
-from external_sources.plugins.ft_portal import FTPortalPlugin
-from external_sources.plugins.ft_portal_detail import fill_from_detail
+from external_sources.projects.eu_funding_tenders.detail import DetailResult, fill_from_detail
+from external_sources.projects.eu_funding_tenders.topics import TopicsPlugin
 
 FIXED_NOW = datetime(2026, 9, 1, tzinfo=UTC)
 TOPIC = "HORIZON-A-01"
@@ -94,7 +93,7 @@ class TestFillFromDetail:
 
 
 class TestPluginDetailFallback:
-    """fetch() completes thin search results from the detail endpoint (FTPortalPlugin._add_detail)."""
+    """fetch() completes thin search results from the detail endpoint (TopicsPlugin._add_detail)."""
 
     @staticmethod
     def build(plugin, metadata, label="Horizon Europe"):
@@ -102,7 +101,7 @@ class TestPluginDetailFallback:
         return plugin._add_detail(records) if plugin.detail_enricher else records
 
     def _plugin(self, payload):
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         plugin.detail_enricher = StubEnricher(payload)
         return plugin
 
@@ -125,6 +124,6 @@ class TestPluginDetailFallback:
         assert record.field_sources["description"] == "api"
 
     def test_without_detail_enricher_fields_stay_empty(self):
-        [record] = self.build(FTPortalPlugin(now=FIXED_NOW), thin_metadata(), "P")
+        [record] = self.build(TopicsPlugin(now=FIXED_NOW), thin_metadata(), "P")
         assert record.description is None
         assert record.field_sources["title"] == "api"

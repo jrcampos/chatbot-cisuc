@@ -15,9 +15,9 @@ from unittest.mock import MagicMock, patch
 
 import yaml
 
-from external_sources.plugins import ft_portal_transforms as ft
-from external_sources.plugins.ft_portal import _DEFAULT_SPEC_PATH as _SPEC_PATH
-from external_sources.plugins.ft_portal import FTPortalPlugin
+from external_sources.projects.eu_funding_tenders import transforms as ft
+from external_sources.projects.eu_funding_tenders.topics import SPEC_PATH as _SPEC_PATH
+from external_sources.projects.eu_funding_tenders.topics import TopicsPlugin
 
 FIXED_NOW = datetime(2026, 9, 1, tzinfo=UTC)
 
@@ -69,7 +69,7 @@ class TestFTPortalQueryBuilding:
 
     def test_query_includes_grant_type_filter(self):
         """Every query must filter to type=1 (grants) — this plugin never wants tenders"""
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         query = plugin._build_query("43108390", ["31094502"])
 
         must_clauses = query["bool"]["must"]
@@ -78,7 +78,7 @@ class TestFTPortalQueryBuilding:
 
     def test_query_includes_status_filter(self):
         """The status codes passed in must appear verbatim in the query"""
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         query = plugin._build_query("43108390", ["31094501", "31094502"])
 
         must_clauses = query["bool"]["must"]
@@ -87,7 +87,7 @@ class TestFTPortalQueryBuilding:
 
     def test_query_includes_framework_programme_filter(self):
         """The programme id passed in must appear verbatim in the query"""
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         query = plugin._build_query("43108390", ["31094502"])
 
         must_clauses = query["bool"]["must"]
@@ -98,7 +98,7 @@ class TestFTPortalQueryBuilding:
 
     def test_query_is_json_serializable(self):
         """The query dict must round-trip through json.dumps without error"""
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         query = plugin._build_query("43108390", ["31094502"])
 
         # Should not raise
@@ -111,17 +111,17 @@ class TestFTPortalDefaults:
 
     def test_default_statuses_are_open_and_forthcoming(self):
         """Per the agreed scope: Open and Forthcoming, not Closed"""
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         assert set(plugin.statuses) == {"open", "forthcoming"}
 
     def test_custom_statuses_are_respected(self):
         """A caller can narrow to just one status if they want"""
-        plugin = FTPortalPlugin(statuses=["open"])
+        plugin = TopicsPlugin(statuses=["open"])
         assert plugin.statuses == ["open"]
 
     def test_loads_programmes_from_config(self):
         """The plugin should load the real programme list from the YAML config"""
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         assert "horizon" in plugin.programmes
         assert plugin.programmes["horizon"]["id"] == "43108390"
         assert plugin.programmes["horizon"]["label"] == "Horizon Europe"
@@ -164,7 +164,7 @@ FAKE_API_RESPONSE = {
 class TestFTPortalFetchPage:
     """Test the single-page HTTP call, with the network mocked out"""
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_page_sends_correct_multipart_parts(self, mock_post):
         """Both query and languages parts must be present with application/json content type"""
         mock_response = MagicMock()
@@ -172,7 +172,7 @@ class TestFTPortalFetchPage:
         mock_response.raise_for_status.return_value = None
         mock_post.return_value = mock_response
 
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         plugin._fetch_page("43108390", ["31094502"], page_number=1)
 
         _, kwargs = mock_post.call_args
@@ -183,7 +183,7 @@ class TestFTPortalFetchPage:
         assert files["languages"][2] == "application/json"
         assert json.loads(files["languages"][1]) == ["en"]
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_page_passes_pagination_params(self, mock_post):
         """pageSize and pageNumber must reach the request as query params"""
         mock_response = MagicMock()
@@ -191,15 +191,15 @@ class TestFTPortalFetchPage:
         mock_response.raise_for_status.return_value = None
         mock_post.return_value = mock_response
 
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         plugin._fetch_page("43108390", ["31094502"], page_number=2)
 
         _, kwargs = mock_post.call_args
         assert kwargs["params"]["pageNumber"] == 2
-        assert kwargs["params"]["pageSize"] == FTPortalPlugin.PAGE_SIZE
+        assert kwargs["params"]["pageSize"] == TopicsPlugin.PAGE_SIZE
         assert kwargs["params"]["apiKey"] == "SEDIA"
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_page_returns_parsed_json(self, mock_post):
         """The method should return the response's parsed JSON body"""
         mock_response = MagicMock()
@@ -207,7 +207,7 @@ class TestFTPortalFetchPage:
         mock_response.raise_for_status.return_value = None
         mock_post.return_value = mock_response
 
-        plugin = FTPortalPlugin()
+        plugin = TopicsPlugin()
         result = plugin._fetch_page("43108390", ["31094502"], page_number=1)
 
         assert result["totalResults"] == 2
@@ -218,7 +218,7 @@ class TestFTPortalRecordMapping:
 
     def test_maps_open_status_correctly(self):
         """status code 31094502 must map to the human-readable 'open'"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         raw_result = FAKE_API_RESPONSE["results"][0]
 
         record = plugin._record_from_result(raw_result, "Horizon Europe")
@@ -234,7 +234,7 @@ class TestFTPortalRecordMapping:
 
     def test_maps_forthcoming_status_correctly(self):
         """status code 31094501 must map to the human-readable 'forthcoming'"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         raw_result = FAKE_API_RESPONSE["results"][1]
 
         record = plugin._record_from_result(raw_result, "Horizon Europe")
@@ -243,7 +243,7 @@ class TestFTPortalRecordMapping:
 
     def test_raw_field_preserves_original_metadata(self):
         """raw must carry the untouched metadata dict, for fields this model doesn't cover"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         raw_result = FAKE_API_RESPONSE["results"][0]
 
         record = plugin._record_from_result(raw_result, "Horizon Europe")
@@ -252,7 +252,7 @@ class TestFTPortalRecordMapping:
 
     def test_maps_start_date_and_description(self):
         """startDate and descriptionByte must be unwrapped like every other metadata field"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         raw_result = FAKE_API_RESPONSE["results"][0]
 
         record = plugin._record_from_result(raw_result, "Horizon Europe")
@@ -262,7 +262,7 @@ class TestFTPortalRecordMapping:
 
     def test_missing_description_maps_to_none(self):
         """A result with no descriptionByte key must produce description=None"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         raw_result = FAKE_API_RESPONSE["results"][1]
 
         record = plugin._record_from_result(raw_result, "Horizon Europe")
@@ -273,7 +273,7 @@ class TestFTPortalRecordMapping:
 class TestFTPortalFullFetch:
     """Test the full fetch() loop across programmes and pages"""
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_returns_records_for_every_configured_programme(self, mock_post):
         """fetch() calls the API once per programme and de-duplicates identical results"""
         mock_response = MagicMock()
@@ -284,24 +284,24 @@ class TestFTPortalFullFetch:
         mock_response.raise_for_status.return_value = None
         mock_post.return_value = mock_response
 
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         records = plugin.fetch()
 
         assert mock_post.call_count == len(plugin.programmes)
         assert len(records) == 2
         assert all(r.domain == "projects" for r in records)
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_paginates_when_more_results_exist(self, mock_post):
         """If totalResults exceeds one page, fetch() must request the next page too"""
         page_1 = {
-            "totalResults": FTPortalPlugin.PAGE_SIZE + 1,
+            "totalResults": TopicsPlugin.PAGE_SIZE + 1,
             "results": FAKE_API_RESPONSE["results"],
         }
         distinct = copy.deepcopy(FAKE_API_RESPONSE["results"][0])
         distinct["metadata"]["identifier"] = ["HORIZON-CL5-2026-09-D4-99"]
         page_2 = {
-            "totalResults": FTPortalPlugin.PAGE_SIZE + 1,
+            "totalResults": TopicsPlugin.PAGE_SIZE + 1,
             "results": [distinct],
         }
         mock_response_1 = MagicMock()
@@ -311,7 +311,7 @@ class TestFTPortalFullFetch:
         mock_response_2.json.return_value = page_2
         mock_response_2.raise_for_status.return_value = None
 
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         # Restrict to a single programme to keep this test's math simple.
         plugin.programmes = {"horizon": plugin.programmes["horizon"]}
         mock_post.side_effect = [mock_response_1, mock_response_2]
@@ -321,7 +321,7 @@ class TestFTPortalFullFetch:
         assert mock_post.call_count == 2
         assert len(records) == 3  # 2 from page 1 + 1 from page 2
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_stops_at_max_pages_safety_cap(self, mock_post):
         """Even if the API claims huge totalResults, fetch() must not loop forever"""
         huge_total_page = {
@@ -333,14 +333,14 @@ class TestFTPortalFullFetch:
         mock_response.raise_for_status.return_value = None
         mock_post.return_value = mock_response
 
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         plugin.programmes = {"horizon": plugin.programmes["horizon"]}
 
         plugin.fetch()
 
-        assert mock_post.call_count == FTPortalPlugin.MAX_PAGES
+        assert mock_post.call_count == TopicsPlugin.MAX_PAGES
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_fetch_prints_warning_when_max_pages_cap_hit(self, mock_post, capsys):
         """Hitting the MAX_PAGES cap without collecting all results must be signaled"""
         huge_total_page = {
@@ -352,7 +352,7 @@ class TestFTPortalFullFetch:
         mock_response.raise_for_status.return_value = None
         mock_post.return_value = mock_response
 
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         plugin.programmes = {"horizon": plugin.programmes["horizon"]}
 
         plugin.fetch()
@@ -360,7 +360,7 @@ class TestFTPortalFullFetch:
         captured = capsys.readouterr()
         assert "[WARN]" in captured.out
         assert "Horizon Europe" in captured.out
-        assert f"MAX_PAGES cap ({FTPortalPlugin.MAX_PAGES})" in captured.out
+        assert f"MAX_PAGES cap ({TopicsPlugin.MAX_PAGES})" in captured.out
 
 
 def rich_metadata(**overrides):
@@ -438,7 +438,7 @@ class TestFTPortalFieldSpec:
 
     def test_spec_declares_every_known_raw_key(self):
         """All 58 raw keys seen in the live API are mapped or explicitly ignored"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         missing = self.KNOWN_RAW_KEYS - plugin.field_spec.declared_keys()
 
@@ -446,7 +446,7 @@ class TestFTPortalFieldSpec:
 
     def test_text_fields_are_cleaned_and_links_preserved(self):
         """HTML fields become plain text; their links are kept as data"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         result = {"metadata": rich_metadata()}
 
         record = plugin._record_from_result(result, "Horizon Europe")
@@ -462,7 +462,7 @@ class TestFTPortalFieldSpec:
 
     def test_source_url_loses_json_suffix_and_title_is_trimmed(self):
         """A trailing .json is stripped from the URL; the title is trimmed"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": rich_metadata()}, "Horizon Europe")
 
@@ -471,7 +471,7 @@ class TestFTPortalFieldSpec:
 
     def test_budget_uses_only_the_records_own_action(self):
         """Sibling topics in the budget map must not inflate the total"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": rich_metadata()}, "Horizon Europe")
 
@@ -489,7 +489,7 @@ class TestFTPortalFieldSpec:
 
     def test_lists_booleans_and_json_encoded_lists(self):
         """Lists, JSON-encoded lists and booleans are decoded"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": rich_metadata()}, "Horizon Europe")
 
@@ -499,7 +499,7 @@ class TestFTPortalFieldSpec:
 
     def test_empty_json_lists_are_not_written(self):
         """A source value of '[]' produces no details entry (source absent)"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": rich_metadata()}, "Horizon Europe")
 
@@ -507,7 +507,7 @@ class TestFTPortalFieldSpec:
 
     def test_actions_and_links_strings_are_deep_cleaned(self):
         """Double spaces inside JSON-encoded actions/links come out clean"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(
             actions=[
                 json.dumps(
@@ -526,7 +526,7 @@ class TestFTPortalFieldSpec:
 
     def test_actions_and_links_are_structured_from_real_shapes(self):
         """Real JSON-in-list payloads become readable structures without opaque ids"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(actions=[REAL_ACTIONS], links=[REAL_LINKS])
 
         record = plugin._record_from_result({"metadata": metadata}, "Horizon Europe")
@@ -550,7 +550,7 @@ class TestFTPortalFieldSpec:
 
     def test_description_links_are_kept(self):
         """Links inside descriptionByte are preserved as data next to the text"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(
             descriptionByte=['<p>See <a href="https://ec.europa.eu/guide">the guide</a>.</p>']
         )
@@ -564,7 +564,7 @@ class TestFTPortalFieldSpec:
 
     def test_description_links_absent_without_anchors(self):
         """No <a> in the description -> no description_links entry"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result(
             {"metadata": rich_metadata(descriptionByte=["<p>plain</p>"])}, "Horizon Europe"
@@ -574,7 +574,7 @@ class TestFTPortalFieldSpec:
 
     def test_api_path_url_becomes_the_portal_page(self):
         """The API path url is replaced by the browsable topic-details page"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(
             url=[
                 "https://ec.europa.eu/info/funding-tenders/opportunities/data/topicDetails/"
@@ -598,7 +598,7 @@ class TestFTPortalFieldSpec:
             "  startDate: [{to: start_date, parse: [first, iso_datetime]}]\n"
             "  budget: [{to: funding_amount, parse: [first]}]\n"
         )
-        plugin = FTPortalPlugin(spec_path=spec_path, now=FIXED_NOW)
+        plugin = TopicsPlugin(spec_path=spec_path, now=FIXED_NOW)
         metadata = {
             "identifier": ["X-1"],
             "title": ["T"],
@@ -617,7 +617,7 @@ class TestFTPortalFieldSpec:
     def test_context_natural_key_uses_the_spec_normalization(self):
         """Budget matching works for identifiers with irregular whitespace, because the
         ctx key is normalised exactly like the spec's natural_key rule"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         budget = json.dumps(
             {
                 "budgetTopicActionMap": {
@@ -634,7 +634,7 @@ class TestFTPortalFieldSpec:
 
     def test_missing_identifier_gives_empty_natural_key(self):
         """No identifier -> empty ctx/record key, no crash"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": {"title": ["T"], "url": ["https://x.eu"]}}, "X")
 
@@ -645,12 +645,12 @@ class TestFTPortalFieldSpec:
         text = _SPEC_PATH.read_text()
 
         assert yaml.safe_load(text)["transform_modules"] == [
-            "external_sources.plugins.ft_portal_transforms"
+            "external_sources.projects.eu_funding_tenders.transforms"
         ]
 
     def test_stale_open_call_becomes_closed(self):
         """Source 'open' with a past deadline is closed; source label kept"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(deadlineDate=["2022-01-19T00:00:00.000+0000"])
 
         record = plugin._record_from_result({"metadata": metadata}, "Horizon Europe")
@@ -660,7 +660,7 @@ class TestFTPortalFieldSpec:
 
     def test_call_family_record_without_budget_or_description(self):
         """A record lacking budget/description keys leaves those fields empty"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = {
             "identifier": ["CALL-1"],
             "title": ["Call one"],
@@ -679,7 +679,7 @@ class TestFTPortalFieldSpec:
 
     def test_multi_cutoff_call_with_future_date_stays_open(self):
         """Several cut-offs: deadline_date is the next upcoming one, not the earliest"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(
             deadlineDate=[
                 "2022-05-03T00:00:00.000+0000",
@@ -700,7 +700,7 @@ class TestFTPortalFieldSpec:
 
     def test_fetch_drops_duplicate_natural_keys(self):
         """Identical records returned twice appear once in the output"""
-        with patch("external_sources.plugins.ft_portal.requests.post") as mock_post:
+        with patch("external_sources.projects.eu_funding_tenders.client.requests.post") as mock_post:
             response = MagicMock()
             response.json.return_value = {
                 "totalResults": 2,
@@ -708,7 +708,7 @@ class TestFTPortalFieldSpec:
             }
             response.raise_for_status.return_value = None
             mock_post.return_value = response
-            plugin = FTPortalPlugin(statuses=["open"], now=FIXED_NOW)
+            plugin = TopicsPlugin(statuses=["open"], now=FIXED_NOW)
             plugin.programmes = {"horizon": plugin.programmes["horizon"]}
 
             records = plugin.fetch()
@@ -728,7 +728,7 @@ def _mock_search(mock_post, *results):
 
 
 def _single_programme_plugin(**kwargs):
-    plugin = FTPortalPlugin(now=FIXED_NOW, **kwargs)
+    plugin = TopicsPlugin(now=FIXED_NOW, **kwargs)
     plugin.programmes = {"horizon": plugin.programmes["horizon"]}
     return plugin
 
@@ -736,7 +736,7 @@ def _single_programme_plugin(**kwargs):
 class TestFTPortalScopeFilter:
     """fetch() must not let out-of-scope (expired / unknown-status) records leave the plugin"""
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_expired_open_record_is_dropped(self, mock_post):
         live = rich_metadata(identifier=["LIVE-1"])
         dead = rich_metadata(
@@ -749,7 +749,7 @@ class TestFTPortalScopeFilter:
         assert [r.natural_key for r in records] == ["LIVE-1"]
         assert records[0].status == "open"
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_forthcoming_with_past_deadline_is_dropped(self, mock_post):
         stale = rich_metadata(
             identifier=["STALE-FORTHCOMING"],
@@ -764,7 +764,7 @@ class TestFTPortalScopeFilter:
         assert [r.natural_key for r in records] == ["LIVE-FORTHCOMING"]
         assert records[0].status == "forthcoming"
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_multi_cutoff_call_with_future_date_is_kept(self, mock_post):
         multi = rich_metadata(
             identifier=["MULTI-1"],
@@ -780,7 +780,7 @@ class TestFTPortalScopeFilter:
         assert [r.natural_key for r in records] == ["MULTI-1"]
         assert records[0].status == "open"
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_info_line_reports_dropped_count(self, mock_post, capsys):
         dead_1 = rich_metadata(
             identifier=["DEAD-1"], deadlineDate=["2024-03-01T00:00:00.000+0000"]
@@ -798,7 +798,7 @@ class TestFTPortalScopeFilter:
             "(status=closed after deadline check)"
         ) in out
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_no_info_line_when_nothing_is_dropped(self, mock_post, capsys):
         _mock_search(mock_post, rich_metadata(identifier=["LIVE-1"]))
 
@@ -806,7 +806,7 @@ class TestFTPortalScopeFilter:
 
         assert "out-of-scope" not in capsys.readouterr().out
 
-    @patch("external_sources.plugins.ft_portal.requests.post")
+    @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_open_only_scope_also_drops_forthcoming(self, mock_post, capsys):
         open_rec = rich_metadata(identifier=["OPEN-1"])
         forthcoming = rich_metadata(identifier=["FORTH-1"], status=["31094501"])
@@ -818,7 +818,7 @@ class TestFTPortalScopeFilter:
         assert "dropped 1 out-of-scope record(s) (status=forthcoming" in capsys.readouterr().out
 
     def test_filter_in_scope_splits_by_derived_status(self):
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         def rec(key, status):
             record = plugin._record_from_result(
@@ -841,7 +841,7 @@ class TestFTPortalScopeFilter:
         assert dropped == {"closed": 2, None: 1}
 
     def test_filter_in_scope_respects_requested_statuses(self):
-        plugin = FTPortalPlugin(statuses=["open"], now=FIXED_NOW)
+        plugin = TopicsPlugin(statuses=["open"], now=FIXED_NOW)
         record = plugin._record_from_result(
             {"metadata": rich_metadata(status=["31094501"])}, "Horizon Europe"
         )
@@ -1176,7 +1176,7 @@ class TestSourceUpdatedAndDetailRules:
 
     def test_source_updated_at_comes_from_ingest_date(self):
         """esDA_IngestDate maps to source_updated_at in ISO UTC"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata(esDA_IngestDate=["2026-03-02T10:39:47.852+0100"])
 
         record = plugin._record_from_result({"metadata": metadata}, "Horizon Europe")
@@ -1185,7 +1185,7 @@ class TestSourceUpdatedAndDetailRules:
 
     def test_detail_payload_populates_detail_only_fields(self):
         """A `detail` dict in the metadata feeds publication_date, sme, grant_types"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
         metadata = rich_metadata()
         metadata["detail"] = {
             "publicationDateLong": 1765497600000,
@@ -1205,7 +1205,7 @@ class TestSourceUpdatedAndDetailRules:
 
     def test_missing_detail_leaves_detail_fields_absent(self):
         """Without a detail dict those fields are simply not written"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": rich_metadata()}, "Horizon Europe")
 
@@ -1228,7 +1228,7 @@ class TestDetailEnrichmentInFetch:
             return self.results[identifier]
 
     def _plugin(self, detail):
-        plugin = FTPortalPlugin(statuses=["open"], now=FIXED_NOW)
+        plugin = TopicsPlugin(statuses=["open"], now=FIXED_NOW)
         plugin.programmes = {"horizon": plugin.programmes["horizon"]}
         plugin.detail_enricher = detail
         return plugin
@@ -1237,11 +1237,11 @@ class TestDetailEnrichmentInFetch:
         response = MagicMock()
         response.json.return_value = {"totalResults": len(results), "results": results}
         response.raise_for_status.return_value = None
-        return patch("external_sources.plugins.ft_portal.requests.post", return_value=response)
+        return patch("external_sources.projects.eu_funding_tenders.client.requests.post", return_value=response)
 
     def test_detail_is_fetched_only_for_in_scope_records(self):
         """Expired records never trigger a detail request"""
-        from external_sources.enrichment.detail import DetailResult
+        from external_sources.projects.eu_funding_tenders.detail import DetailResult
 
         live = rich_metadata()
         expired = rich_metadata(
@@ -1261,7 +1261,7 @@ class TestDetailEnrichmentInFetch:
 
     def test_unavailable_detail_records_a_gap_and_keeps_the_record(self):
         """A failed detail fetch adds a data_gaps entry; the record is not dropped"""
-        from external_sources.enrichment.detail import DetailResult
+        from external_sources.projects.eu_funding_tenders.detail import DetailResult
 
         detail = self.StubDetail(
             {"HORIZON-A-01": DetailResult("error", None, "HTTP 503")}
@@ -1276,7 +1276,7 @@ class TestDetailEnrichmentInFetch:
 
     def test_stale_detail_is_used_and_flagged(self):
         """A stale cached detail payload is applied and flagged as stale"""
-        from external_sources.enrichment.detail import DetailResult
+        from external_sources.projects.eu_funding_tenders.detail import DetailResult
 
         detail = self.StubDetail(
             {"HORIZON-A-01": DetailResult("error", {"sme": True}, "down")}
@@ -1289,7 +1289,7 @@ class TestDetailEnrichmentInFetch:
 
     def test_no_enricher_means_no_detail_and_api_provenance(self):
         """Without an enricher nothing changes except provenance labels"""
-        plugin = FTPortalPlugin(now=FIXED_NOW)
+        plugin = TopicsPlugin(now=FIXED_NOW)
 
         record = plugin._record_from_result({"metadata": rich_metadata()}, "Horizon Europe")
 

@@ -1,8 +1,8 @@
 """
-Unit tests for external_sources.documents.sections.
+Unit tests for external_sources.projects.common.documents.sections.
 """
 
-from external_sources.documents.sections import (
+from external_sources.projects.common.documents.sections import (
     clean_text,
     find_topic_slice,
     split_sections,

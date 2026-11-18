@@ -6,16 +6,16 @@ from datetime import timedelta
 
 import pytest
 
-from external_sources.store import embed, migrate
-from external_sources.store.queries import (
+from external_sources.projects.common.store import embed, migrate
+from external_sources.projects.common.store.queries import (
     CallQuery,
     build_call_query,
     freshness_note,
     render_context,
     to_record,
 )
-from external_sources.store.settings import ConfigError, DBSettings, load_store_policy, work_dir
-from external_sources.store.status import health_code, render
+from external_sources.projects.common.store.settings import ConfigError, DBSettings, load_store_policy, work_dir
+from external_sources.projects.common.store.status import health_code, render
 
 ENV = {"EXTSRC_DB_HOST": "127.0.0.1", "EXTSRC_DB_PORT": "5433", "EXTSRC_DB_NAME": "db",
        "EXTSRC_DB_USER": "loader", "EXTSRC_DB_PASSWORD": "s3cret-loader",
@@ -51,7 +51,7 @@ class TestSettings:
     def test_store_policy_sections(self):
         policy = load_store_policy()
         assert policy["tracking"]["grace_runs"] == 2
-        assert set(policy["runner"]["sources"]) == {"ft_portal", "ft_cascade", "ft_europeaid"}
+        assert "sources" not in policy["runner"]  # every discovered source runs with --all
 
 
 class TestMigrations:
@@ -238,7 +238,7 @@ class TestStatus:
 
 
 def test_coverage_table_renders_counts_and_percentages():
-    from external_sources.store.status import render_coverage
+    from external_sources.projects.common.store.status import render_coverage
     row = {"source": "TOTAL", "calls": 4, "description": 4, "budget_any": 3, "topic_budget": 3, "deadline": 4,
            "eligibility": 2, "eligibility_confirmed": 1, "deadline_confirmed": 2, "deadline_conflicting": 1,
            "budget_conflicting": 0, "cites_document": 2, "carried_over": 0, "schema_drift": 0}

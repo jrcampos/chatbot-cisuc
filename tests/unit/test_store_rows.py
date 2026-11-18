@@ -1,13 +1,14 @@
-"""Unit tests for external_sources.store.rows / chunks / batch (no database)."""
+"""Unit tests for external_sources.projects.common.store.rows / chunks / batch (no database)."""
 
 from __future__ import annotations
 
 import copy
 
-from external_sources.plugins.base import NormalizedRecord
-from external_sources.store.batch import LoadBatch
-from external_sources.store.chunks import chunk_markdown
-from external_sources.store.rows import (
+from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.registry import sources
+from external_sources.projects.common.store.batch import LoadBatch
+from external_sources.projects.common.store.chunks import chunk_markdown
+from external_sources.projects.common.store.rows import (
     LONG_VALUE_CHARS,
     norm,
     programme_key,
@@ -136,7 +137,7 @@ class TestRecordRow:
         assert raw == {"identifier": ["T-1"], "frameworkProgramme": ["43108390"]} and len(raw_sha) == 64
 
     def test_programme_key_falls_back_to_label_slug(self):
-        assert programme_key(make_record(raw={})) == "label:horizon-europe"
+        assert programme_key(make_record(raw={}), sources()["ft_portal"]) == "label:horizon-europe"
 
     def test_norm_treats_dates_by_day_and_numbers_by_value(self):
         assert norm("2027-04-15") == norm("2027-04-15T00:00:00+00:00")
@@ -186,5 +187,5 @@ class TestBatch:
 
 
 def test_nul_characters_are_stripped_everywhere():
-    from external_sources.store.loader import strip_nul
+    from external_sources.projects.common.store.loader import strip_nul
     assert strip_nul({"a\x00": ["x\x00y", {"k": "\x00"}], "n": 1}) == {"a": ["xy", {"k": ""}], "n": 1}

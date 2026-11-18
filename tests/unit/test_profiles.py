@@ -1,11 +1,12 @@
 """
-Unit tests for external_sources.documents.profiles.
+Unit tests for external_sources.projects.common.documents.profiles.
 """
 
 import pytest
 import yaml
 
-from external_sources.documents.profiles import DEFAULT_EU_PROGRAMMES, load_profiles
+from external_sources.projects.common.documents.profiles import load_profiles
+from tests.unit.eu_portal import DOCUMENT_POLICY, PROFILES, PROGRAMMES
 
 
 def write(tmp_path, programmes, profiles):
@@ -33,8 +34,8 @@ class TestRealFiles:
 
     def test_every_programme_resolves_by_label_and_key(self):
         """All 23 programmes have a profile reachable by label and by key"""
-        registry = load_profiles()
-        programmes = yaml.safe_load(DEFAULT_EU_PROGRAMMES.read_text())["programmes"]
+        registry = load_profiles(PROFILES, PROGRAMMES)
+        programmes = yaml.safe_load(PROGRAMMES.read_text())["programmes"]
 
         assert len(programmes) == 23
         for key, body in programmes.items():
@@ -44,7 +45,7 @@ class TestRealFiles:
 
 
 class TestLoading:
-    """Test load_profiles() with tmp files"""
+    """Test load_profiles(PROFILES, PROGRAMMES) with tmp files"""
 
     def test_defaults_merge_and_override(self, tmp_path):
         """defaults.families apply unless the profile overrides the role"""
@@ -88,17 +89,17 @@ class TestLoading:
 
 def test_shipped_horizon_profile_fetches_the_eurohpc_work_programme():
     """The EuroHPC JU work programme (a Governing Board decision on the JU site) is programme-level"""
-    from external_sources.documents.policy import load_policy
-    from external_sources.documents.roles import classify_url
+    from external_sources.projects.common.documents.policy import load_policy
+    from external_sources.projects.common.documents.roles import classify_url
 
-    profile = load_profiles().for_programme("Horizon Europe")
+    profile = load_profiles(PROFILES, PROGRAMMES).for_programme("Horizon Europe")
     url = ("https://www.eurohpc-ju.europa.eu/document/download/b759cd90_en?"
            "filename=Decision%2022.2026_Amend.%203%20%20to%20Work%20Programme%202026.pdf")
     role = classify_url(url, "HORIZON-JU-EUROHPC-2026-QML-07-01", "HORIZON-JU-EUROHPC-2026-QML-07",
-                        load_policy(), text="EuroHPC Work Programme 2026 (Decision 22/2026 Amendment No 3)",
+                        load_policy(DOCUMENT_POLICY), text="EuroHPC Work Programme 2026 (Decision 22/2026 Amendment No 3)",
                         profile=profile)
     about = classify_url("https://www.eurohpc-ju.europa.eu/about/discover-eurohpc-ju_en", "X", "Y",
-                         load_policy(), text="Discover EuroHPC JU", profile=profile)
+                         load_policy(DOCUMENT_POLICY), text="Discover EuroHPC JU", profile=profile)
 
     assert role == "programme_level" and about != "programme_level"
 

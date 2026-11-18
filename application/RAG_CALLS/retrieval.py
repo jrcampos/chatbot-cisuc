@@ -10,7 +10,7 @@ Both candidate lists are fused with weighted Reciprocal Rank Fusion, the pool is
 fusion and rescored by the same cross-encoder reranker as RAG_CISUC. A call or topic identifier
 written in the query is looked up exactly and goes first, before the reranked calls. Complete,
 non-empty results are kept in an LRU cache. Each result is one call rendered as a bounded, cited
-text block (external_sources/context.py): the first CALLS_DETAILED calls in full, the rest compact.
+text block (external_sources/projects/common/context.py): the first CALLS_DETAILED calls in full, the rest compact.
 """
 from __future__ import annotations
 
@@ -24,9 +24,13 @@ from typing import Any
 
 from sentence_transformers import CrossEncoder
 
-from external_sources.store.embed import OllamaEmbedder, embedder_from_env
-from external_sources.store.queries import (
-    CallQuery, connect_reader, render_context, search_calls, vector_search_calls,
+from external_sources.projects.common.store.embed import OllamaEmbedder, embedder_from_env
+from external_sources.projects.common.store.queries import (
+    CallQuery,
+    connect_reader,
+    render_context,
+    search_calls,
+    vector_search_calls,
 )
 
 # ===== Configuration from Environment (same knobs as RAG_CISUC, CALLS_ prefix) =====

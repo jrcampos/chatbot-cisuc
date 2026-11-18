@@ -2,7 +2,7 @@
 Unit tests for record_hash (content hash used for change detection in the store).
 """
 
-from external_sources.plugins.base import NormalizedRecord, record_hash
+from external_sources.projects.common.record import NormalizedRecord, record_hash
 
 
 def rec(key="K1", title="T", **kwargs):

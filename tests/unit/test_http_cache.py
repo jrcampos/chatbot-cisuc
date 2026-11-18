@@ -1,5 +1,5 @@
 """
-Unit tests for external_sources.http_cache — the conditional-GET cache used by
+Unit tests for external_sources.core.http_cache — the conditional-GET cache used by
 detail enrichment and document capture.
 """
 
@@ -9,7 +9,7 @@ import time
 import pytest
 import requests
 
-from external_sources.http_cache import USER_AGENT, CachedFetcher, check_public_url
+from external_sources.core.http_cache import USER_AGENT, CachedFetcher, check_public_url
 
 
 class FakeResponse:
@@ -404,7 +404,7 @@ class TestPublicUrlGuard:
 
     @staticmethod
     def resolve_to(monkeypatch, address):
-        import external_sources.http_cache as hc
+        import external_sources.core.http_cache as hc
         monkeypatch.setattr(hc.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", (address, 443))])
 
     @pytest.mark.parametrize("address", ["127.0.0.1", "10.3.1.8", "172.18.0.4", "169.254.169.254", "::1"])

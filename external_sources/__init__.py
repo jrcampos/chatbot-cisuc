@@ -1,11 +1,8 @@
 """
 External Sources
 
-Batch extraction plugins for funding-opportunity data hosted outside CISUC's
-own systems (EU institutions, national funding bodies). This is NOT a live
-web-fetch layer — every plugin here is meant to run on a scheduled batch job,
-the same way `preprocessing/` batches CISUC's own site. The only part used on
-the live request path is the read API `store/queries.py` (plus the context
-packing it renders with), called by the orchestrator's funding-calls source
-when CALLS_SOURCE=on (query_understanding/calls.py).
+Batch extraction of data hosted outside CISUC's own systems, organised as plugins: `core/` holds the
+building blocks any plugin uses, and each plugin is a package (`projects/`: open and forthcoming
+funding calls) with one sub-package per source. Nothing here runs on the request path except the
+read API of the store (`projects/common/store/queries.py`), used by the RAG_CALLS service.
 """

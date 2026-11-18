@@ -82,9 +82,9 @@ def pg_server() -> Iterator[dict[str, Any]]:
 @pytest.fixture
 def db(pg_server: dict[str, Any]) -> Iterator[Any]:
     """A loader connection on freshly migrated schemas."""
-    from external_sources.store.db import connect
-    from external_sources.store.migrate import migrate
-    from external_sources.store.settings import DBSettings
+    from external_sources.projects.common.store.db import connect
+    from external_sources.projects.common.store.migrate import migrate
+    from external_sources.projects.common.store.settings import DBSettings
 
     conn = connect(DBSettings.from_env("loader", pg_server["env"]))
     conn.execute("DROP SCHEMA IF EXISTS current CASCADE")
@@ -96,8 +96,8 @@ def db(pg_server: dict[str, Any]) -> Iterator[Any]:
 
 @pytest.fixture
 def reader(pg_server: dict[str, Any], db: Any) -> Iterator[Any]:
-    from external_sources.store.db import connect
-    from external_sources.store.settings import DBSettings
+    from external_sources.projects.common.store.db import connect
+    from external_sources.projects.common.store.settings import DBSettings
 
     conn = connect(DBSettings.from_env("reader", pg_server["env"]), read_only=True)
     yield conn

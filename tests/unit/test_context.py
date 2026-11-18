@@ -1,17 +1,17 @@
 """
-Unit tests for external_sources.context.
+Unit tests for external_sources.projects.common.context.
 """
 
 import pytest
 
-from external_sources.context import (
+from external_sources.projects.common.context import (
     DocSection,
     build_card,
     build_context,
     load_context_policy,
     truncate_text,
 )
-from external_sources.plugins.base import NormalizedRecord
+from external_sources.projects.common.record import NormalizedRecord
 
 LONG = ("Sentence about the call. " * 30 + "\n\n") * 20  # ~15k chars with paragraph breaks
 

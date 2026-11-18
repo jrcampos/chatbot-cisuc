@@ -5,7 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from external_sources.plugins.base import NormalizedRecord, SourcePlugin
+from external_sources.core.base import SourcePlugin
+from external_sources.projects.common.record import NormalizedRecord
 
 PAGE = "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/{}"
 WP = "https://ec.europa.eu/info/funding-tenders/opportunities/docs/wp-test.pdf"

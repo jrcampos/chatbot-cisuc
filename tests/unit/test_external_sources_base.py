@@ -6,10 +6,8 @@ and SourcePlugin.
 import pytest
 from pydantic import ValidationError
 
-from external_sources.plugins.base import (
-    NormalizedRecord,
-    SourcePlugin,
-)
+from external_sources.core.base import SourcePlugin
+from external_sources.projects.common.record import NormalizedRecord
 
 
 class TestNormalizedRecord:

@@ -1,5 +1,5 @@
 """
-Unit tests for external_sources.normalization.spec and .dedupe — the engine
+Unit tests for external_sources.projects.common.normalization.spec and .dedupe — the engine
 that applies a declarative field spec to a raw source payload.
 """
 
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from external_sources.normalization import (
+from external_sources.projects.common.normalization import (
     SpecError,
     apply_spec,
     dedupe_by_natural_key,
@@ -105,7 +105,7 @@ class TestLoadSpec:
     def test_rule_produces_date_uses_the_registry_flag(self, tmp_path, monkeypatch):
         """Any date-producing transform (not just iso_datetime) flags the rule and
         satisfies the date-target requirement; a plain transform does not"""
-        from external_sources.normalization import transforms as t
+        from external_sources.projects.common.normalization import transforms as t
 
         monkeypatch.setattr(t, "_REGISTRY", dict(t._REGISTRY))
         monkeypatch.setattr(t, "_DATE_PRODUCERS", set(t._DATE_PRODUCERS))
@@ -397,7 +397,7 @@ fields:
 
     def test_derive_status_handles_malformed_deadline_gracefully(self):
         """derive_status leaves status untouched if deadline can't be parsed"""
-        from external_sources.normalization.spec import derive_status
+        from external_sources.projects.common.normalization.spec import derive_status
 
         # Directly test derive_status with a malformed deadline
         fields = {"status": "open", "deadline_date": "not-a-valid-date"}
@@ -440,12 +440,12 @@ class TestTransformModules:
     @pytest.fixture
     def plugin_module(self, tmp_path, monkeypatch):
         """An importable module (and a clean registry) that registers `demo_upper`."""
-        from external_sources.normalization import transforms as t
+        from external_sources.projects.common.normalization import transforms as t
 
         monkeypatch.setattr(t, "_REGISTRY", dict(t._REGISTRY))
         monkeypatch.setattr(t, "_DATE_PRODUCERS", set(t._DATE_PRODUCERS))
         (tmp_path / "demo_transform_mod.py").write_text(
-            "from external_sources.normalization.transforms import transform\n\n"
+            "from external_sources.projects.common.normalization.transforms import transform\n\n"
             "@transform('demo_upper')\n"
             "def demo_upper(value, ctx):\n"
             "    return str(value).upper()\n"
@@ -493,8 +493,8 @@ class TestPackageExports:
 
     def test_spec_helpers_are_exported(self):
         """TOP_LEVEL_TARGETS, finalizer, is_valid_target and derive_status come from the package"""
-        from external_sources import normalization as n
-        from external_sources.normalization import spec
+        from external_sources.projects.common import normalization as n
+        from external_sources.projects.common.normalization import spec
 
         assert n.TOP_LEVEL_TARGETS is spec.TOP_LEVEL_TARGETS
         assert n.finalizer is spec.finalizer

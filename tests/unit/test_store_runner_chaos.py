@@ -14,13 +14,14 @@ from typing import Any
 
 import pytest
 
-from external_sources.plugins.base import Failure, NormalizedRecord, SourcePlugin
-from external_sources.store import checkpoint
-from external_sources.store.batch import LoadBatch
-from external_sources.store.checkpoint import RunDir, list_runs, read_jsonl
-from external_sources.store.db import DatabaseUnavailable
-from external_sources.store.loader import LoadResult
-from external_sources.store.runner import (
+from external_sources.core.base import Failure, SourcePlugin
+from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.store import checkpoint
+from external_sources.projects.common.store.batch import LoadBatch
+from external_sources.projects.common.store.checkpoint import RunDir, list_runs, read_jsonl
+from external_sources.projects.common.store.db import DatabaseUnavailable
+from external_sources.projects.common.store.loader import LoadResult
+from external_sources.projects.common.store.runner import (
     EXIT_DB_DOWN,
     EXIT_DEGRADED,
     EXIT_INTERRUPTED,
@@ -30,7 +31,7 @@ from external_sources.store.runner import (
     RunOptions,
     StopFlag,
 )
-from external_sources.store.settings import load_store_policy
+from external_sources.projects.common.store.settings import load_store_policy
 
 POLICY = load_store_policy()
 
@@ -88,7 +89,7 @@ class FakeEnricher:
                 yield rec, None, [], "ValueError: broken table"
                 continue
             enriched = rec.model_copy(update={"details": {"enriched": True}})
-            from external_sources.documents.pipeline import CallDocument
+            from external_sources.projects.common.documents.pipeline import CallDocument
             docs = [CallDocument(**d) for d in self.bad_docs.get(rec.natural_key, [])]
             yield rec, enriched, docs, None
 

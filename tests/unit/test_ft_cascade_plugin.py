@@ -4,8 +4,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from external_sources.plugins.ft_cascade import FTCascadePlugin
-from external_sources.sources import topic_page_url
+from external_sources.projects.eu_funding_tenders.cascade import CascadePlugin
+from tests.unit.eu_portal import topic_page_url
 
 FIXTURE = json.loads((Path(__file__).parent / "data" / "ft_cascade_search.json").read_text())
 NOW = datetime(2026, 5, 1, tzinfo=UTC)
@@ -13,19 +13,19 @@ PAGE = "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/op
 
 
 def plugin(results=FIXTURE, now=NOW):
-    p = FTCascadePlugin(now=now)
+    p = CascadePlugin(now=now)
     calls = []
 
     def fake(status_codes, page_number):
         calls.append((tuple(status_codes), page_number))
         return results if page_number == 1 else {"results": [], "totalResults": results["totalResults"]}
 
-    p._fetch_cascade_page = fake
+    p._post_search = lambda query, page_number: fake(query["bool"]["must"][1]["terms"]["status"], page_number)
     return p, calls
 
 
 def test_query_asks_for_cascade_calls_only():
-    query = FTCascadePlugin()._build_cascade_query(["31094502"])
+    query = CascadePlugin()._query(["31094502"])
     assert {"terms": {"type": ["8"]}} in query["bool"]["must"]
     assert {"terms": {"status": ["31094502"]}} in query["bool"]["must"]
 

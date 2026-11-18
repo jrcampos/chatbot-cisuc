@@ -18,13 +18,13 @@ from pathlib import Path
 
 import pytest
 
-from external_sources.documents.store import DocumentStore
-from external_sources.store import queries
-from external_sources.store.batch import LoadBatch
-from external_sources.store.checkpoint import list_runs, read_jsonl
-from external_sources.store.loader import Loader
-from external_sources.store.migrate import MigrationError, migrate
-from external_sources.store.settings import load_store_policy
+from external_sources.core.documents.store import DocumentStore
+from external_sources.projects.common.store import queries
+from external_sources.projects.common.store.batch import LoadBatch
+from external_sources.projects.common.store.checkpoint import list_runs, read_jsonl
+from external_sources.projects.common.store.loader import Loader
+from external_sources.projects.common.store.migrate import MigrationError, migrate
+from external_sources.projects.common.store.settings import load_store_policy
 from tests.integration.store_fakes import WP, FakePlugin, SlowEnricher, make_record
 
 pytestmark = pytest.mark.integration
@@ -202,15 +202,15 @@ def test_retention_keeps_published_and_previous(db):
 
 
 def _runner(work, db_factory, records):
-    from external_sources.store.runner import Runner, RunOptions
+    from external_sources.projects.common.store.runner import Runner, RunOptions
     return Runner(work, RunOptions(["ft_portal"]), POLICY, db_factory,
                   plugin_factory=lambda s, r: FakePlugin(records), enricher_factory=lambda s, r: SlowEnricher())
 
 
 def test_database_outage_spools_and_next_run_loads(db, pg_server, tmp_path):
-    from external_sources.store.db import connect
-    from external_sources.store.runner import EXIT_DB_DOWN, EXIT_OK
-    from external_sources.store.settings import DBSettings
+    from external_sources.projects.common.store.db import connect
+    from external_sources.projects.common.store.runner import EXIT_DB_DOWN, EXIT_OK
+    from external_sources.projects.common.store.settings import DBSettings
     bad = {**pg_server["env"], "EXTSRC_DB_PORT": "1"}
     down = _runner(tmp_path, lambda: connect(DBSettings.from_env("loader", bad), attempts=2, sleep=lambda s: None),
                    [make_record("HORIZON-O-01")])
@@ -225,9 +225,9 @@ def test_database_outage_spools_and_next_run_loads(db, pg_server, tmp_path):
 
 
 def test_connection_loss_mid_load_is_spooled(db, pg_server, tmp_path):
-    from external_sources.store.db import connect
-    from external_sources.store.runner import EXIT_DB_DOWN
-    from external_sources.store.settings import DBSettings
+    from external_sources.projects.common.store.db import connect
+    from external_sources.projects.common.store.runner import EXIT_DB_DOWN
+    from external_sources.projects.common.store.settings import DBSettings
 
     def dying_connection():
         conn = connect(DBSettings.from_env("loader", pg_server["env"]))

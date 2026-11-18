@@ -1,16 +1,18 @@
 """
-Unit tests for external_sources.enrich — orchestration of documents, extraction,
+Unit tests for external_sources.projects.common.enrich — orchestration of documents, extraction,
 provenance, gaps, change tracking and quality reporting.
 """
 
 
 import pytest
 
-from external_sources.documents.pipeline import CallDocument
-from external_sources.documents.store import DocumentStore
-from external_sources.enrich import Enricher
-from external_sources.extraction.fields import load_families
-from external_sources.plugins.base import NormalizedRecord
+from external_sources.core.documents.store import DocumentStore
+from external_sources.projects.common.documents.pipeline import CallDocument
+from external_sources.projects.common.enrich import Enricher
+from external_sources.projects.common.extraction.fields import load_families
+from external_sources.projects.common.record import NormalizedRecord
+from tests.unit.eu_portal import DOCUMENT_FIELDS
+from tests.unit.eu_portal import verifier as make_verifier
 
 FICHE_URL = "https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/smp/wp-call/2026/call-fiche_x.html"
 FICHE_MD = """## 1. Background
@@ -82,7 +84,7 @@ class TestEnricher:
 
     def _enricher(self, tmp_path, docs_by_key=None):
         pipeline = FakePipeline(tmp_path, docs_by_key or {})
-        return Enricher(pipeline, load_families(), REQUIRED, REQUIRED_ANY), pipeline
+        return Enricher(pipeline, load_families(DOCUMENT_FIELDS), REQUIRED, REQUIRED_ANY, verifier=make_verifier()), pipeline
 
     def test_fills_missing_fields_from_a_call_document(self, tmp_path):
         """An empty budget and description are filled from the call fiche with provenance"""
@@ -291,7 +293,7 @@ class TestIsolation:
 
     def test_a_failing_record_is_kept_with_an_enrichment_error_gap(self, tmp_path):
         pipeline = RaisingPipeline(tmp_path, {})
-        enricher = Enricher(pipeline, load_families(), REQUIRED, REQUIRED_ANY)
+        enricher = Enricher(pipeline, load_families(DOCUMENT_FIELDS), REQUIRED, REQUIRED_ANY, verifier=make_verifier())
         good, bad = call("GOOD", description="d", funding_amount=1.0), call("BAD", title="orig")
 
         enriched, index = enrich_all(enricher, [bad, good])
@@ -323,7 +325,7 @@ def stub_registry(tmp_path, call_specific):
     """Families (stub YAML) and a one-programme registry whose call_specific families are given."""
     import yaml
 
-    from external_sources.documents.profiles import load_profiles
+    from external_sources.projects.common.documents.profiles import load_profiles
 
     (tmp_path / "fam.yaml").write_text(STUB_FAMILIES)
     (tmp_path / "prog.yaml").write_text(yaml.safe_dump({"programmes": {"smp": {"id": "1", "label": "SMP"}}}))
@@ -340,7 +342,7 @@ class TestEnricherProfiles:
         families, registry = stub_registry(tmp_path, ["fam_text"])
         pipeline = FakePipeline(tmp_path / "docs", {})
         pipeline.docs_by_key["SMP-FOOD-X"] = [fiche_doc(pipeline.store)]
-        enricher = Enricher(pipeline, families, REQUIRED, REQUIRED_ANY, profiles=registry)
+        enricher = Enricher(pipeline, families, REQUIRED, REQUIRED_ANY, profiles=registry, verifier=make_verifier())
 
         record, _ = enricher.enrich_record(call())
 
@@ -353,7 +355,7 @@ class TestEnricherProfiles:
         pipeline = FakePipeline(tmp_path / "docs", {})
         pipeline.docs_by_key["SMP-FOOD-X"] = [fiche_doc(pipeline.store)]
 
-        record, _ = Enricher(pipeline, families, REQUIRED, REQUIRED_ANY).enrich_record(call())
+        record, _ = Enricher(pipeline, families, REQUIRED, REQUIRED_ANY, verifier=make_verifier()).enrich_record(call())
 
         assert record.description and record.details["call_budget_eur"] == 4_000_000
 
@@ -363,7 +365,7 @@ class TestEnricherProfiles:
         pipeline = FakePipeline(tmp_path / "docs", {})
         pipeline.docs_by_key["SMP-FOOD-X"] = [fiche_doc(pipeline.store)]
 
-        record, _ = Enricher(pipeline, families, REQUIRED, profiles=registry).enrich_record(call())
+        record, _ = Enricher(pipeline, families, REQUIRED, profiles=registry, verifier=make_verifier()).enrich_record(call())
 
         assert not record.description
 
@@ -372,7 +374,7 @@ class TestEnricherProfiles:
         families, registry = stub_registry(tmp_path, ["nope"])
 
         with pytest.raises(ValueError, match="nope"):
-            Enricher(FakePipeline(tmp_path / "docs", {}), families, REQUIRED, profiles=registry)
+            Enricher(FakePipeline(tmp_path / "docs", {}), families, REQUIRED, profiles=registry, verifier=make_verifier())
 
 
 WP_URL = "https://x.eu/wp-2026-2027.pdf"
@@ -394,8 +396,8 @@ class TestProgrammePool:
 
     def _setup(self, tmp_path):
         pipeline = FakePipeline(tmp_path, {})
-        families = load_families()
-        return Enricher(pipeline, families, REQUIRED, REQUIRED_ANY), pipeline
+        families = load_families(DOCUMENT_FIELDS)
+        return Enricher(pipeline, families, REQUIRED, REQUIRED_ANY, verifier=make_verifier()), pipeline
 
     def test_pool_document_of_the_programme_fills_a_topic_whose_own_wp_lacks_the_section(self, tmp_path):
         """Own (older) WP has no section; the newer WP linked by a sibling has it"""
@@ -455,7 +457,7 @@ class TestProgrammePool:
         for fam in families.values():
             object.__setattr__(fam, "roles", ("programme_level",))
 
-        records, _ = enrich_all(Enricher(pipeline, families, REQUIRED), [topic(), topic("SIBLING-1")])
+        records, _ = enrich_all(Enricher(pipeline, families, REQUIRED, verifier=make_verifier()), [topic(), topic("SIBLING-1")])
 
         assert not records[0].description
 
@@ -513,7 +515,7 @@ class TestSourcesAndVerification:
 
     def test_record_gets_sources_and_verdicts(self, tmp_path):
         pipeline = FakePipeline(tmp_path, {})
-        enricher = Enricher(pipeline, load_families(), REQUIRED, REQUIRED_ANY)
+        enricher = Enricher(pipeline, load_families(DOCUMENT_FIELDS), REQUIRED, REQUIRED_ANY, verifier=make_verifier())
         doc = fiche_doc(pipeline.store)
         pipeline.docs_by_key["SMP-FOOD-X"] = [doc]
         portal = "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/SMP-FOOD-X"
@@ -530,7 +532,7 @@ class TestSourcesAndVerification:
 
     def test_pool_document_that_supplied_a_value_is_cited(self, tmp_path):
         pipeline = FakePipeline(tmp_path, {})
-        enricher = Enricher(pipeline, load_families(), REQUIRED, REQUIRED_ANY)
+        enricher = Enricher(pipeline, load_families(DOCUMENT_FIELDS), REQUIRED, REQUIRED_ANY, verifier=make_verifier())
         new = fiche_doc(pipeline.store, WP_SECTION, "programme_level", WP_URL)
         pipeline.docs_by_key = {"SIBLING-1": [new]}
 
@@ -542,7 +544,7 @@ class TestSourcesAndVerification:
     def test_disagreeing_values_are_stored_as_a_range(self, tmp_path):
         """details.value_range keeps min/max and every value with its source"""
         pipeline = FakePipeline(tmp_path, {})
-        enricher = Enricher(pipeline, load_families(), REQUIRED, REQUIRED_ANY)
+        enricher = Enricher(pipeline, load_families(DOCUMENT_FIELDS), REQUIRED, REQUIRED_ANY, verifier=make_verifier())
         pipeline.docs_by_key["SMP-FOOD-X"] = [fiche_doc(pipeline.store)]
         record = call(details={"call_budget_eur": 3_000_000.0},
                       field_sources={"details.call_budget_eur": "api"})

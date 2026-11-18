@@ -12,12 +12,13 @@ import zipfile
 
 import requests
 
-from external_sources.documents.pipeline import DocumentPipeline
-from external_sources.documents.policy import load_policy
-from external_sources.documents.store import DocumentStore
-from external_sources.http_cache import CachedFetcher
-from external_sources.plugins.base import NormalizedRecord
-from external_sources.resilience import ResilientSession, RetryPolicy
+from external_sources.core.documents.store import DocumentStore
+from external_sources.core.http_cache import CachedFetcher
+from external_sources.core.resilience import ResilientSession, RetryPolicy
+from external_sources.projects.common.documents.pipeline import DocumentPipeline
+from external_sources.projects.common.documents.policy import load_policy
+from external_sources.projects.common.record import NormalizedRecord
+from tests.unit.eu_portal import DOCUMENT_POLICY
 
 BASE = "https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/x/"
 GOOD = "https://www.other-host.eu/good-call-document.html"  # another host: its circuit stays closed
@@ -60,7 +61,7 @@ def pipeline(tmp_path, routes, max_bytes=60_000_000):
                                transport=transport(routes))
     fetcher = CachedFetcher(tmp_path / "cache", session=session, min_interval=0, max_bytes=max_bytes,
                             url_check=None)
-    return DocumentPipeline(fetcher, DocumentStore(tmp_path / "docs"), load_policy())
+    return DocumentPipeline(fetcher, DocumentStore(tmp_path / "docs"), load_policy(DOCUMENT_POLICY))
 
 
 def corrupt_docx() -> bytes:
@@ -118,5 +119,5 @@ def test_open_circuit_serves_the_stored_copy_without_a_request(tmp_path):
     for _ in range(5):  # trip the breaker for the host
         session.http.breakers.get("ec.europa.eu").record_failure()
     fetcher = CachedFetcher(tmp_path / "cache", session=session, min_interval=0, url_check=None)
-    docs = DocumentPipeline(fetcher, DocumentStore(tmp_path / "docs"), load_policy()).process(call_with([url]))
+    docs = DocumentPipeline(fetcher, DocumentStore(tmp_path / "docs"), load_policy(DOCUMENT_POLICY)).process(call_with([url]))
     assert docs[0].status == "stale" and "circuit open" in docs[0].error and calls == []

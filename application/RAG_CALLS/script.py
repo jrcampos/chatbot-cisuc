@@ -11,13 +11,13 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Any, AsyncGenerator
 
+import retrieval
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-
-import retrieval
-from external_sources.store.queries import connect_reader, source_freshness
 from retrieval import get_relevant_calls
+
+from external_sources.projects.common.store.queries import connect_reader, source_freshness
 
 ready = False
 

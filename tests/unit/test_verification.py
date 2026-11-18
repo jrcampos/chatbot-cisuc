@@ -1,12 +1,13 @@
-"""Unit tests for external_sources.verification (per-field verdicts across layers)."""
+"""Unit tests for external_sources.projects.common.verification (per-field verdicts across layers)."""
 
-from pathlib import Path
 
 import pytest
 import yaml
 
-from external_sources.plugins.base import NormalizedRecord
-from external_sources.verification import Verifier, load_verification_policy
+from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.verification import load_verification_policy
+from tests.unit.eu_portal import VERDICTS, VERIFICATION_POLICY
+from tests.unit.eu_portal import verifier as make_verifier
 
 NOW = "2026-10-14T00:00:00+00:00"
 TOPIC = "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/"
@@ -37,7 +38,7 @@ def record(**kwargs):
 
 @pytest.fixture
 def verifier():
-    return Verifier(load_verification_policy(), verdicts=[], now=NOW)
+    return make_verifier(verdicts=[], now=NOW)
 
 
 def docs(text=FICHE_TEXT, url=FICHE):
@@ -46,7 +47,7 @@ def docs(text=FICHE_TEXT, url=FICHE):
 
 class TestPolicy:
     def test_default_policy_loads_and_names_every_key_field(self):
-        policy = load_verification_policy()
+        policy = load_verification_policy(VERIFICATION_POLICY)
         for field in ("title", "description", "funding_amount", "details.topic_budget_eur",
                       "details.call_budget_eur", "deadline_date", "start_date", "programme", "eligibility"):
             assert field in policy["fields"]
@@ -58,7 +59,7 @@ class TestPolicy:
             load_verification_policy(path)
 
     def test_verdict_without_evidence_is_rejected(self, tmp_path):
-        from external_sources.verification import load_verdicts
+        from external_sources.projects.common.verification import load_verdicts
 
         path = tmp_path / "v.yaml"
         path.write_text(yaml.safe_dump({"verdicts": [{"key": "X", "field": "deadline_date", "status": "resolved"}]}))
@@ -66,9 +67,9 @@ class TestPolicy:
             load_verdicts(path)
 
     def test_shipped_verdicts_file_is_valid(self):
-        from external_sources.verification import load_verdicts
+        from external_sources.projects.common.verification import load_verdicts
 
-        assert isinstance(load_verdicts(), list)
+        assert isinstance(load_verdicts(VERDICTS), list)
 
 
 class TestNumeric:
@@ -265,7 +266,7 @@ class TestVerdicts:
             "sources": [{"url": TOPIC + "CERV-2026-DAPHNE-PROTECTION", "quote": "05 November 2026"}],
             "checked_at": "2026-10-14", "note": "Deadline extended; the call document predates it.",
         }
-        verifier = Verifier(load_verification_policy(), verdicts=[verdict_entry], now=NOW)
+        verifier = make_verifier(verdicts=[verdict_entry], now=NOW)
         rec = record(deadline_date="2026-11-05T00:00:00+00:00",
                      details={"document_deadline": "2026-11-03T16:00:00+00:00"})
 
@@ -278,7 +279,7 @@ class TestVerdicts:
     def test_verdict_for_another_record_does_not_apply(self):
         entry = {"key": "OTHER", "field": "deadline_date", "status": "resolved", "decision": "api",
                  "sources": [{"url": "https://x.eu"}], "checked_at": "2026-10-14"}
-        verifier = Verifier(load_verification_policy(), verdicts=[entry], now=NOW)
+        verifier = make_verifier(verdicts=[entry], now=NOW)
         rec = record(deadline_date="2026-11-05T00:00:00+00:00",
                      details={"document_deadline": "2026-11-03T16:00:00+00:00"})
 
@@ -291,7 +292,7 @@ class TestVerdicts:
 
 
 def test_policy_file_documents_the_verdict_levels():
-    text = (Path(__file__).parents[2] / "external_sources" / "config" / "verification_policy.yaml").read_text()
+    text = VERIFICATION_POLICY.read_text()
     for word in ("confirmed", "single_source", "conflicting", "resolved", "absent"):
         assert word in text
 
@@ -356,7 +357,7 @@ class TestValueRange:
     def test_checked_verdict_that_stays_open_keeps_conflicting_and_the_range(self):
         entry = {"key": "CERV-2026-DAPHNE-PROTECTION", "field": "deadline_date", "status": "conflicting",
                  "decision": "open", "sources": [{"url": FICHE}], "checked_at": "2026-10-14"}
-        verifier = Verifier(load_verification_policy(), verdicts=[entry], now=NOW)
+        verifier = make_verifier(verdicts=[entry], now=NOW)
         rec = record(deadline_date="2027-04-15T00:00:00+00:00", details={"document_deadline": "2027-04-13"})
 
         verdict = verifier.verify(rec, docs())["deadline_date"]
@@ -366,7 +367,7 @@ class TestValueRange:
     def test_checked_verdict_with_a_value_settles_and_sets_primary(self):
         entry = {"key": "CERV-2026-DAPHNE-PROTECTION", "field": "funding_amount", "status": "resolved",
                  "decision": "both", "value": 4e6, "sources": [{"url": FICHE}], "checked_at": "2026-10-14"}
-        verifier = Verifier(load_verification_policy(), verdicts=[entry], now=NOW)
+        verifier = make_verifier(verdicts=[entry], now=NOW)
         rec = record(funding_amount=4e6, data_gaps=[{"field": "funding_amount", "kind": "discrepancy",
                                                      "existing": 4e6, "document": 4.1e6, "url": FICHE}])
 
@@ -375,7 +376,7 @@ class TestValueRange:
         assert rng["settled"] is True and rng["primary"] == 4e6 and rng["max"] == 4.1e6
 
     def test_value_ranges_helper_collects_ranges_by_field(self, verifier):
-        from external_sources.verification import value_ranges
+        from external_sources.projects.common.verification import value_ranges
 
         rec = record(funding_amount=4e6, data_gaps=[{"field": "funding_amount", "kind": "discrepancy",
                                                      "existing": 4e6, "document": 5e6, "url": FICHE}])

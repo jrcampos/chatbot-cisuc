@@ -1,11 +1,11 @@
 """
-Unit tests for external_sources.normalization.transforms — the reusable value
+Unit tests for external_sources.projects.common.normalization.transforms — the reusable value
 transforms that field specs chain together.
 """
 
 import pytest
 
-from external_sources.normalization import transforms as t
+from external_sources.projects.common.normalization import transforms as t
 
 CTX: dict = {"record_type": "call", "natural_key": "X"}
 

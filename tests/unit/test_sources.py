@@ -1,9 +1,10 @@
-"""Unit tests for external_sources.sources (citable sources of a record)."""
+"""Unit tests for external_sources.projects.common.sources (citable sources of a record)."""
 
-from external_sources.documents.pipeline import CallDocument
-from external_sources.documents.store import DocumentStore
-from external_sources.plugins.base import NormalizedRecord
-from external_sources.sources import build_sources, render_sources, topic_page_url
+from external_sources.core.documents.store import DocumentStore
+from external_sources.projects.common.documents.pipeline import CallDocument
+from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.sources import build_sources, render_sources
+from tests.unit.eu_portal import source_page, topic_page_url
 
 TOPIC = "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/"
 FICHE = "https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/smp/wp-call/2026/call-fiche_x.pdf"
@@ -42,7 +43,7 @@ class TestBuildSources:
     def test_topic_page_comes_first_with_the_api_fields(self, tmp_path):
         store, _ = stored(tmp_path, FICHE, "call_specific")
 
-        sources = build_sources(record(), [], store)
+        sources = build_sources(record(), [], store, source_page(record()))
 
         assert sources[0]["kind"] == "topic_page" and sources[0]["id"] == "S1"
         assert sources[0]["url"] == TOPIC + "SMP-FOOD-2026-FW-STAKEHOLDERS-PJ"
@@ -54,7 +55,7 @@ class TestBuildSources:
             "evidence": {"funding_amount": {"doc_id": doc.doc_id, "url": FICHE, "page": 8},
                          "details.budget_statement": {"doc_id": doc.doc_id, "url": FICHE, "page": 9}}})
 
-        source = build_sources(rec, [doc], store)[1]
+        source = build_sources(rec, [doc], store, source_page(rec))[1]
 
         assert source["kind"] == "call_document" and source["doc_id"] == doc.doc_id
         assert source["fields"] == ["details.budget_statement", "funding_amount"]
@@ -69,7 +70,7 @@ class TestBuildSources:
         doc_id = store.save(page, "text", {"role": "call_specific", "resolved_url": page + "?filename=Call.pdf"})
         doc = CallDocument(page, "call_specific", "call document", "fresh", doc_id, 4)
 
-        source = build_sources(record(), [doc], store)[1]
+        source = build_sources(record(), [doc], store, source_page(record()))[1]
 
         assert source["url"] == page and source["download_url"] == page + "?filename=Call.pdf"
 
@@ -79,7 +80,7 @@ class TestBuildSources:
         rec = record(funding_amount=4e6, data_gaps=[{"field": "funding_amount", "kind": "discrepancy",
                                                      "existing": 4e6, "document": 5e6, "url": FICHE}])
 
-        source = build_sources(rec, [doc], store)[1]
+        source = build_sources(rec, [doc], store, source_page(rec))[1]
 
         assert source["url"] == FICHE and source["fields"] == ["funding_amount"]
         assert source["disagrees_on"] == ["funding_amount"]
@@ -89,7 +90,7 @@ class TestBuildSources:
         rec = record(funding_amount=4e6, details={"corroboration": {"funding_amount": [
             {"doc_id": doc.doc_id, "url": WP, "page": 112, "value": 4e6}]}})
 
-        source = build_sources(rec, [], store, extra_documents=[doc])[1]
+        source = build_sources(rec, [], store, source_page(rec), extra_documents=[doc])[1]
 
         assert source["kind"] == "work_programme" and source["pages"] == [112]
         assert source["fields"] == ["funding_amount"]
@@ -98,7 +99,7 @@ class TestBuildSources:
         store, guide = stored(tmp_path, GUIDE, "programme_level")
         _, fiche = stored(tmp_path, FICHE, "call_specific")
 
-        kinds = [s["kind"] for s in build_sources(record(), [guide, fiche], store)]
+        kinds = [s["kind"] for s in build_sources(record(), [guide, fiche], store, source_page(record()))]
 
         assert kinds == ["topic_page", "call_document"]
 
@@ -106,7 +107,7 @@ class TestBuildSources:
         store = DocumentStore(tmp_path)
         broken = CallDocument(FICHE, "call_specific", "Call document", "not_found")
 
-        assert [s["kind"] for s in build_sources(record(), [broken], store)] == ["topic_page"]
+        assert [s["kind"] for s in build_sources(record(), [broken], store, source_page(record()))] == ["topic_page"]
 
 
 class TestRender:
@@ -114,7 +115,7 @@ class TestRender:
         store, doc = stored(tmp_path, FICHE, "call_specific")
         rec = record(field_sources={"funding_amount": f"document:{doc.doc_id}", "title": "api"},
                      funding_amount=4e6, details={"evidence": {"funding_amount": {"doc_id": doc.doc_id, "page": 8}}})
-        rec.details["sources"] = build_sources(rec, [doc], store)
+        rec.details["sources"] = build_sources(rec, [doc], store, source_page(rec))
 
         text = render_sources(rec)
 

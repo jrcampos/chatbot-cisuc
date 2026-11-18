@@ -1,17 +1,17 @@
 """
-Unit tests for external_sources.quality.
+Unit tests for external_sources.projects.common.quality.
 """
 
 from datetime import UTC, datetime
 
-
-from external_sources.plugins.base import NormalizedRecord
-from external_sources.quality import (
+from external_sources.projects.common.quality import (
     LogNotifier,
     compute_gaps,
     is_filled,
     load_quality_policy,
 )
+from external_sources.projects.common.record import NormalizedRecord
+from tests.unit.eu_portal import QUALITY_POLICY
 
 NOW = datetime(2026, 9, 30, tzinfo=UTC)
 POLICY = {
@@ -122,7 +122,7 @@ class TestPolicyLoading:
 
     def test_shipped_policy_has_required_fields(self):
         """The bundled ft_portal policy declares required fields and floors"""
-        policy = load_quality_policy("ft_portal")
+        policy = load_quality_policy("ft_portal", QUALITY_POLICY)
 
         assert "description" in policy["required_fields"]
         assert policy["coverage_floor"]["title"] == 1.0
@@ -131,7 +131,7 @@ class TestPolicyLoading:
     def test_unknown_plugin_raises(self):
         """Asking for a plugin without a policy is an error"""
         try:
-            load_quality_policy("nope")
+            load_quality_policy("nope", QUALITY_POLICY)
         except KeyError as exc:
             assert "nope" in str(exc)
         else:
@@ -139,7 +139,7 @@ class TestPolicyLoading:
 
 
 def test_alert_notifier_writes_alerts_log(tmp_path):
-    from external_sources.quality import alert_notifier
+    from external_sources.projects.common.quality import alert_notifier
     assert alert_notifier(tmp_path).notify(ALERTS, "ft_portal") is True
     assert "ft_portal" in (tmp_path / "alerts.log").read_text()
 

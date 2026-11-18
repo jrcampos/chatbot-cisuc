@@ -1,5 +1,5 @@
 """
-Unit tests for external_sources.documents — link discovery, role classification,
+Unit tests for external_sources.core.documents — link discovery, role classification,
 conversion to Markdown, storage and the fetch pipeline.
 """
 
@@ -8,20 +8,21 @@ import shutil
 
 import pytest
 
-from external_sources.documents.convert import (
+from external_sources.core.documents.convert import (
     UnsupportedContentType,
     convert,
     pdf_to_text,
     text_to_markdown,
 )
-from external_sources.documents.pipeline import DocumentPipeline
-from external_sources.documents.policy import DEFAULT_POLICY_PATH, load_policy
-from external_sources.documents.roles import classify_url, discover_links
-from external_sources.documents.store import DocumentStore
-from external_sources.http_cache import FetchResult
-from external_sources.plugins.base import NormalizedRecord
+from external_sources.core.documents.store import DocumentStore
+from external_sources.core.http_cache import FetchResult
+from external_sources.projects.common.documents.pipeline import DocumentPipeline
+from external_sources.projects.common.documents.policy import load_policy
+from external_sources.projects.common.documents.roles import classify_url, discover_links
+from external_sources.projects.common.record import NormalizedRecord
+from tests.unit.eu_portal import DOCUMENT_POLICY
 
-POLICY = load_policy()
+POLICY = load_policy(DOCUMENT_POLICY)
 BASE = "https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027"
 
 
@@ -128,7 +129,7 @@ class TestConvert:
 
     def test_html_headings_become_markdown_headings(self):
         """h1..h6 become '#' headings so split_sections can slice the page"""
-        from external_sources.documents.sections import split_sections
+        from external_sources.projects.common.documents.sections import split_sections
 
         body = (b"<html><body><h2>Background</h2><p>Intro.</p>"
                 b"<h2>3. Available budget</h2><p>EUR 5 million.</p><h4>Sub</h4></body></html>")
@@ -209,7 +210,7 @@ class TestConvert:
 
     def test_clean_text_drops_footnote_lines(self):
         """Extracted prose (e.g. budget_statement) carries no footnote bodies"""
-        from external_sources.documents.sections import clean_text
+        from external_sources.projects.common.documents.sections import clean_text
 
         text = "Budget is EUR 4 000 000.\n\n[^13]: Further information here\n[^14]: https://x.eu\n"
 
@@ -335,7 +336,7 @@ class TestProfileClassification:
     def _profile(self, tmp_path, rules):
         import yaml
 
-        from external_sources.documents.profiles import load_profiles
+        from external_sources.projects.common.documents.profiles import load_profiles
 
         (tmp_path / "prog.yaml").write_text(yaml.safe_dump({"programmes": {"p": {"id": "1", "label": "P"}}}))
         (tmp_path / "prof.yaml").write_text(
@@ -400,7 +401,7 @@ class TestPolicyTextPatterns:
         import yaml
 
         assert POLICY.call_specific_text_patterns
-        base = yaml.safe_load(open("external_sources/config/document_policy.yaml"))
+        base = yaml.safe_load(open("external_sources/projects/eu_funding_tenders/config/document_policy.yaml"))
         for bad in ("nope", ["("]):
             base["call_specific_text_patterns"] = bad
             path = tmp_path / "p.yaml"
@@ -547,7 +548,7 @@ class TestPipelineProfiles:
     def _profiles(self, tmp_path):
         import yaml
 
-        from external_sources.documents.profiles import load_profiles
+        from external_sources.projects.common.documents.profiles import load_profiles
 
         (tmp_path / "prog.yaml").write_text(yaml.safe_dump({"programmes": {"p": {"id": "1", "label": "Prog"}}}))
         (tmp_path / "prof.yaml").write_text(yaml.safe_dump(
@@ -599,7 +600,7 @@ class TestGlobalSkipPolicy:
         """Bad regexes or non-lists fail loudly"""
         import yaml
 
-        base = yaml.safe_load(open(DEFAULT_POLICY_PATH, encoding="utf-8"))
+        base = yaml.safe_load(open(DOCUMENT_POLICY, encoding="utf-8"))
         for bad in (["("], "x", [1]):
             base["skip_url_patterns"] = bad
             path = tmp_path / "p.yaml"

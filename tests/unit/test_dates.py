@@ -1,8 +1,8 @@
-"""Unit tests for external_sources.extraction.dates.parse_deadline."""
+"""Unit tests for external_sources.projects.common.extraction.dates.parse_deadline."""
 
 import pytest
 
-from external_sources.extraction.dates import parse_deadline
+from external_sources.projects.common.extraction.dates import parse_deadline
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -46,7 +46,7 @@ def test_calendar_date_is_the_brussels_date():
     """Instants map to their Europe/Brussels calendar date; date-only strings stay as they are"""
     from datetime import date
 
-    from external_sources.extraction.dates import calendar_date
+    from external_sources.projects.common.extraction.dates import calendar_date
 
     assert calendar_date("2026-11-05T00:00:00+00:00") == date(2026, 11, 5)
     assert calendar_date("2026-11-03T16:00:00+00:00") == date(2026, 11, 3)

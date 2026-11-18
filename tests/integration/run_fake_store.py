@@ -14,9 +14,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from external_sources.store.db import connect  # noqa: E402
-from external_sources.store.runner import RunOptions, Runner, StopFlag  # noqa: E402
-from external_sources.store.settings import DBSettings, load_store_policy  # noqa: E402
+from external_sources.projects.common.store.db import connect  # noqa: E402
+from external_sources.projects.common.store.runner import Runner, RunOptions, StopFlag  # noqa: E402
+from external_sources.projects.common.store.settings import DBSettings, load_store_policy  # noqa: E402
 from tests.integration.store_fakes import FakePlugin, SlowEnricher, make_record  # noqa: E402
 
 KEYS = [f"HORIZON-KILL-{i:02d}" for i in range(30)]

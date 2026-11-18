@@ -1,4 +1,4 @@
-"""Tests for external_sources.resilience: retries, backoff, Retry-After, circuit breaker."""
+"""Tests for external_sources.core.resilience: retries, backoff, Retry-After, circuit breaker."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from email.utils import format_datetime
 import pytest
 import requests
 
-from external_sources.resilience import (
+from external_sources.core.resilience import (
     BreakerRegistry,
     CircuitBreaker,
     CircuitOpenError,
@@ -220,8 +220,8 @@ def test_resilient_session_routes_get_through_transport():
 
 
 def test_redact_masks_credential_parameters():
-    from external_sources.plugins.base import Failure
-    from external_sources.resilience import redact
+    from external_sources.core.base import Failure
+    from external_sources.core.resilience import redact
     text = "Max retries exceeded with url: /rest/facet?apiKey=SEDIA&text=*** and ?token=abc&x=1"
     assert redact(text) == "Max retries exceeded with url: /rest/facet?apiKey=***&text=*** and ?token=***&x=1"
     failure = Failure.from_exception("fetch", "k", RuntimeError("GET /x?api_key=s3cr3t"))

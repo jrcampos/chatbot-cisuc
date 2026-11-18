@@ -1,12 +1,12 @@
 """
-Unit tests for external_sources.extraction — amount parsing, config-driven field
+Unit tests for external_sources.projects.common.extraction — amount parsing, config-driven field
 extraction from documents, and provenance-preserving merge.
 """
 
 import pytest
 
-from external_sources.extraction.amounts import EUR_AMOUNT, parse_eur
-from external_sources.extraction.fields import (
+from external_sources.projects.common.extraction.amounts import EUR_AMOUNT, parse_eur
+from external_sources.projects.common.extraction.fields import (
     Extraction,
     extract_fields,
     load_families,
@@ -14,9 +14,10 @@ from external_sources.extraction.fields import (
     merge_extractions,
     table_rows,
 )
-from external_sources.plugins.base import NormalizedRecord
+from external_sources.projects.common.record import NormalizedRecord
+from tests.unit.eu_portal import DOCUMENT_FIELDS
 
-FAMILIES = load_families()
+FAMILIES = load_families(DOCUMENT_FIELDS)
 
 
 class TestParseEur:

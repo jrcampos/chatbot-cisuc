@@ -1,11 +1,11 @@
 """
-Unit tests for external_sources.enrichment.detail — per-call detail endpoint.
+Unit tests for external_sources.projects.eu_funding_tenders.detail — per-call detail endpoint.
 """
 
 import json
 
-from external_sources.enrichment.detail import DetailEnricher
-from external_sources.http_cache import FetchResult
+from external_sources.core.http_cache import FetchResult
+from external_sources.projects.eu_funding_tenders.detail import DetailEnricher
 
 
 class StubFetcher:

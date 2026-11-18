@@ -13,11 +13,12 @@ import pytest
 import requests
 import yaml
 
-from external_sources.plugins.base import FetchOutcome, NormalizedRecord, SourcePlugin
-from external_sources.plugins.ft_cascade import FTCascadePlugin
-from external_sources.plugins.ft_europeaid import FTEuropeAidPlugin
-from external_sources.plugins.ft_portal import FTPortalPlugin
-from external_sources.resilience import BreakerRegistry, RetryingHTTP, RetryPolicy
+from external_sources.core.base import FetchOutcome, SourcePlugin
+from external_sources.core.resilience import BreakerRegistry, RetryingHTTP, RetryPolicy
+from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.eu_funding_tenders.cascade import CascadePlugin
+from external_sources.projects.eu_funding_tenders.external_action import ExternalActionPlugin
+from external_sources.projects.eu_funding_tenders.topics import TopicsPlugin
 
 NOW = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
 DATA = Path(__file__).parent / "data"
@@ -84,14 +85,14 @@ class Router:
 
 @pytest.fixture
 def two_programmes(tmp_path):
-    config = yaml.safe_load((Path(__file__).parents[2] / "external_sources/config/eu_programmes.yaml").read_text())
+    config = yaml.safe_load((Path(__file__).parents[2] / "external_sources/projects/eu_funding_tenders/config/programmes.yaml").read_text())
     config["programmes"] = {"horizon": config["programmes"]["horizon"], "life": config["programmes"]["life"]}
     path = tmp_path / "programmes.yaml"
     path.write_text(yaml.safe_dump(config))
     return path
 
 
-def plugin_with(router, config_path, cls=FTPortalPlugin, breaker_threshold=50, **kwargs):
+def plugin_with(router, config_path, cls=TopicsPlugin, breaker_threshold=50, **kwargs):
     http = RetryingHTTP(router, RetryPolicy(max_attempts=3, base_delay=0), sleep=lambda s: None,
                         breakers=BreakerRegistry(failure_threshold=breaker_threshold))
     return cls(config_path=config_path, now=NOW, http=http, sleep=lambda s: None, **kwargs)
@@ -225,7 +226,7 @@ class TestEuropeAid:
             return facet if url.endswith("/facet") else Resp(payload)
 
         http = RetryingHTTP(send, RetryPolicy(max_attempts=1), sleep=lambda s: None)
-        return FTEuropeAidPlugin(config_path=two_programmes, now=NOW, http=http, sleep=lambda s: None,
+        return ExternalActionPlugin(config_path=two_programmes, now=NOW, http=http, sleep=lambda s: None,
                                  discover_all=facet is not None)
 
     def test_records_in_scope_with_documents_and_spec_clean(self, two_programmes):
@@ -257,7 +258,7 @@ class TestEuropeAid:
 def test_cascade_shares_the_isolation(two_programmes):
     router = Router({"catch_all": [requests.Timeout("slow")] * 3})
     http = RetryingHTTP(router, RetryPolicy(max_attempts=3, base_delay=0), sleep=lambda s: None)
-    plugin = FTCascadePlugin(config_path=two_programmes, now=NOW, http=http, sleep=lambda s: None)
+    plugin = CascadePlugin(config_path=two_programmes, now=NOW, http=http, sleep=lambda s: None)
     outcome = plugin.collect()
     assert outcome.records == [] and not outcome.complete
     assert outcome.failures[0].stage == "fetch"

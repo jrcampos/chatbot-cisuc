@@ -43,6 +43,12 @@ def norm(texto: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
+def id_ficheiro(source_file: str) -> str:
+    """"p/enriched_sse.md" -> "sse": the id extract_corpus.py gives a group (its source_file without the
+    "enriched_" prefix and the ".md" suffix)."""
+    return Path(source_file).name.removeprefix("enriched_").removesuffix(".md")
+
+
 def _palavra(token: str, seguido_de: str = "") -> re.Pattern[str]:
     return re.compile(r"(?<![A-Za-z0-9])" + re.escape(token) + (seguido_de or r"(?![A-Za-z0-9])"))
 
@@ -54,6 +60,9 @@ class Entidade:
     nomes_norm: list[str] = field(default_factory=list)              # multi-word names, normalised
     padroes_cs: list[re.Pattern[str]] = field(default_factory=list)  # case-sensitive short names in free text
     rotulos: set[str] = field(default_factory=set)                   # normalised labels a chunk about it can carry
+    # Groups only: the id of the group's file. A group's chunks carry the group in Document_Title, but
+    # their Entity_Name is the "##" section ("Associated Researchers"), so only the file identifies them.
+    ficheiros: set[str] = field(default_factory=set)
 
     def citada_em(self, texto: str) -> bool:
         """Is the entity named in a free text (a question, a reference answer, a chunk prefix)?"""
@@ -63,7 +72,10 @@ class Entidade:
         return any(p.search(texto) for p in self.padroes_cs)
 
     def e_o_chunk(self, ref: dict[str, Any]) -> bool:
-        """The chunk is ABOUT the entity: its Entity_Name, or the "About: X" header of its text, is a label of it."""
+        """The chunk is ABOUT the entity: its Entity_Name, or the "About: X" header of its text, is a label of it
+        (a group: the chunk comes from the group's file)."""
+        if self.ficheiros and id_ficheiro(ref.get("source_file", "")) in self.ficheiros:
+            return True
         candidatos = {norm(ref.get("entidade", ""))}
         cabecalho = re.search(r"About:\s*([^\]|]+)", ref.get("texto", ""))
         if cabecalho:
@@ -98,7 +110,7 @@ def carregar_entidades(caminho_corpus: str | Path) -> list[Entidade]:
     entidades += [_entidade_de_nomes("projeto", p["name"], _variantes_projeto(p["name"])) for p in corpus["projects"]]
     for g in corpus["groups"]:
         nome, siglas = GRUPOS.get(g["id"], (g["id"].upper(), (g["id"].upper(),)))
-        ent = Entidade("grupo", nome, nomes_norm=[norm(nome)], rotulos={norm(nome)})
+        ent = Entidade("grupo", nome, nomes_norm=[norm(nome)], rotulos={norm(nome)}, ficheiros={g["id"]})
         for sigla in siglas:
             ent.rotulos.update({norm(sigla), f"group {norm(sigla)}"})
             if len(sigla) >= 3:

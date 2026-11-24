@@ -215,14 +215,31 @@ def seccao_perdas(linhas_ent: list[dict], modo: str) -> list[str]:
     contagem = {g: Counter(l["perda"] for l in linhas_ent if l["grupo"] == g and l["modo"] == modo) for g in GRUPOS}
     totais = {g: sum(contagem[g].values()) for g in GRUPOS}
     linhas = [[PERDA[p]] + [f"{contagem[g][p]} ({pct(contagem[g][p], totais[g])})" for g in GRUPOS] for p in PERDA]
-    # inside "nunca recuperada": was the entity even named by the keywords?
+    # inside "nunca recuperada": was the entity named by the keywords, or could the extraction never know it?
     extra = []
     for g in GRUPOS:
         nunca = [l for l in linhas_ent if l["grupo"] == g and l["modo"] == modo and l["perda"] == "uniao"]
-        extra.append([g, len(nunca), pct(sum(1 for l in nunca if l["em_alvos"]), len(nunca)), pct(sum(1 for l in nunca if not l["em_alvos"]), len(nunca))])
+        nomeada = [l for l in nunca if l["em_alvos"]]
+        falha_extracao = [l for l in nunca if not l["em_alvos"] and l["onde"] == "pergunta"]
+        salto = [l for l in nunca if not l["em_alvos"] and l["onde"] == "resposta"]
+        extra.append([g, len(nunca), pct(len(nomeada), len(nunca)), pct(len(falha_extracao), len(nunca)), pct(len(salto), len(nunca))])
     return [f"### Atribuição da perda ({modo})", ""] + tabela(["Onde se perde (primeira etapa em falta)"] + list(GRUPOS), linhas) + \
-        ["**Das entidades nunca recuperadas: o SLM chegou a nomeá-las nos alvos?**", ""] + \
-        tabela(["Grupo", "Nunca recuperadas", "Nomeada nos alvos (a pesquisa falhou)", "Não nomeada (a extração falhou)"], extra)
+        ["**Das entidades nunca recuperadas: o que se passou com as palavras-chave?**", ""] + \
+        tabela(["Grupo", "Nunca recuperadas", "Nomeada nos alvos (a pesquisa falhou)",
+                "Nomeada na pergunta mas não nos alvos (a extração falhou)",
+                "Só na resposta de referência (a pergunta não a nomeia: o salto)"], extra)
+
+
+def seccao_origem(linhas_ent: list[dict], modo: str) -> list[str]:
+    """The loss attribution of the cross-entity questions split by where the entity comes from: named in
+    the question, or only in the reference answer (the second hop: the question describes it indirectly)."""
+    cruzadas = [l for l in linhas_ent if l["grupo"] != "controlo" and l["modo"] == modo]
+    por_onde = {o: Counter(l["perda"] for l in cruzadas if l["onde"] == o) for o in ("pergunta", "resposta")}
+    totais = {o: sum(c.values()) for o, c in por_onde.items()}
+    linhas = [[PERDA[p]] + [f"{por_onde[o][p]} ({pct(por_onde[o][p], totais[o])})" for o in ("pergunta", "resposta")] for p in PERDA]
+    return [f"### Perdas nas perguntas cruzadas segundo a origem da entidade ({modo})", "",
+            f"Entidades: {totais['pergunta']} nomeadas na pergunta, {totais['resposta']} só na resposta de referência.", ""] + \
+        tabela(["Onde se perde", "Nomeada na pergunta", "Só na resposta (salto)"], linhas)
 
 
 def seccao_ordem(recs, golds_por_idx, por_chave, modo: str) -> list[str]:
@@ -298,11 +315,14 @@ def seccao_keywords(recs, linhas_ent, modo: str) -> list[str]:
     linhas = []
     for g in GRUPOS:
         rs = [r for r in recs.values() if r["grupo"] == g]
-        ls = [l for l in linhas_ent if l["grupo"] == g and l["modo"] == modo]
-        linhas.append([g, len(rs), med([len(r["diagnostico"]["alvos"]) for r in rs]), pct(sum(l["em_alvos"] for l in ls), len(ls)),
+        # only entities the QUESTION names: one named only in the reference answer cannot be extracted from it
+        ls = [l for l in linhas_ent if l["grupo"] == g and l["modo"] == modo and l["onde"] == "pergunta"]
+        linhas.append([g, len(rs), med([len(r["diagnostico"]["alvos"]) for r in rs]), len(ls), pct(sum(l["em_alvos"] for l in ls), len(ls)),
                        pct(sum("|" in r["diagnostico"]["saida_slm"] for r in rs), len(rs))])
-    return ["## 5. Extração de keywords (SLM)", ""] + \
-        tabela(["Grupo", "Perguntas", "Alvos por pergunta", "Entidades ouro nomeadas nos alvos", "Saídas com várias entidades (' | ')"], linhas)
+    return ["## 5. Extração de keywords (SLM)", "",
+            "A RULE 2 do prompt também separa conceitos com ' | ' (quando a pergunta não tem nome próprio), por isso a última coluna "
+            "não conta entidades: só diz quantas saídas geraram mais do que uma consulta de palavras-chave.", ""] + \
+        tabela(["Grupo", "Perguntas", "Alvos por pergunta", "Entidades nomeadas na pergunta", "...e nomeadas nos alvos", "Saídas com ' | '"], linhas)
 
 
 def seccao_geracao(recs, golds_por_idx, por_chave) -> list[str]:
@@ -385,15 +405,17 @@ def seccao_exemplos(recs, por_chave, linhas_ent, modo: str, maximo: int = 20) ->
 def alinhamento_rotulos(recs, entidades) -> tuple[list[str], float]:
     """Do the Entity_Name values the RAG returns look like the corpus names? (the main assumption of the gold)"""
     rotulos = set().union(*[e.rotulos for e in entidades])
+    grupos = set().union(*[e.ficheiros for e in entidades])  # group chunks are identified by their file, not by Entity_Name
     vistos: Counter[str] = Counter()
     for r in recs.values():
         for ref in refs_da_pergunta(r["diagnostico"]).values():
             n = gold.norm(ref.get("entidade", ""))
-            if n:
+            if n and gold.id_ficheiro(ref.get("source_file", "")) not in grupos:
                 vistos[n] += 1
     casam = sum(1 for n in vistos if n in rotulos)
     frac = casam / len(vistos) if vistos else 0.0
-    linhas = [f"Entity_Name distintos nos traços: {len(vistos)}; casam com um nome do corpus: {casam} ({100 * frac:.0f}%)."]
+    linhas = [f"Entity_Name distintos nos traços (sem os chunks de grupos, que se identificam pelo ficheiro): {len(vistos)}; "
+              f"casam com um nome do corpus: {casam} ({100 * frac:.0f}%)."]
     nao = [n for n, _ in vistos.most_common() if n not in rotulos][:8]
     if nao:
         linhas.append("Exemplos que não casam (confirma o formato antes de confiar no ouro): " + "; ".join(f"`{n}`" for n in nao))
@@ -443,6 +465,7 @@ def main() -> int:
     L += ["## 2. Funil: onde se perdem as entidades", ""]
     L += seccao_funil(linhas_ent, "estrito", "Leitura estrita (um chunk SOBRE a entidade)")
     L += seccao_perdas(linhas_ent, "estrito")
+    L += seccao_origem(linhas_ent, "estrito")
     L += seccao_funil(linhas_ent, "lenient", "Leitura branda (ou um chunk que a cita)")
     L += seccao_perdas(linhas_ent, "lenient")
     L += seccao_ordem(recs, golds_por_idx, por_chave, "estrito")

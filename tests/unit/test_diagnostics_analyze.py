@@ -81,6 +81,33 @@ class TestOuro:
         assert gold.ouro({"question": "Is this IS enough?", "ground_truth": ""}, entidades) == []
 
 
+class TestGrupoPeloFicheiro:
+    """A group's chunks have Entity_Name = the "##" section ("Associated Researchers"), never the group:
+    the smoke test on the real stack showed it. Only the file identifies them."""
+
+    def grupo(self, entidades, nome):
+        return next(e for e in entidades if e.tipo == "grupo" and e.nome == nome)
+
+    def ref(self, source_file, entidade="Associated Researchers"):
+        return {"id": "x", "source_file": source_file, "entidade": entidade, "tipo": "research_group",
+                "secao": "", "item": "", "texto": "[Context: Research Group | About: Associated Researchers]"}
+
+    def test_chunk_of_the_groups_file_is_about_the_group(self, entidades):
+        sse = self.grupo(entidades, "Software and Systems Engineering")
+        assert sse.e_o_chunk(self.ref("enriched_sse.md"))
+        assert sse.e_o_chunk(self.ref("data/groups/enriched_sse.md", entidade="Original Content"))
+
+    def test_chunk_of_another_groups_file_is_not(self, entidades):
+        sse = self.grupo(entidades, "Software and Systems Engineering")
+        assert not sse.e_o_chunk(self.ref("enriched_is.md"))
+        assert not sse.e_o_chunk(self.ref("enriched_ssex.md"))
+
+    def test_people_and_projects_are_still_matched_by_name(self, entidades):
+        ana = next(e for e in entidades if e.nome == "Ana Silva")
+        assert not ana.e_o_chunk(self.ref("enriched_sse.md"))
+        assert ana.e_o_chunk({**self.ref("enriched_ana.md", entidade="Ana Silva")})
+
+
 def chunk(id_, entidade, texto=""):
     return {"id": id_, "source_file": f"{id_}.md", "entidade": entidade, "tipo": "", "secao": "", "item": "",
             "texto": texto or f"[Context: X | About: {entidade}]"}
@@ -179,6 +206,22 @@ class TestMetricas:
 
 
 class TestRelatorio:
+    def test_group_chunks_do_not_count_as_unmatched_entity_names(self, entidades):
+        rec = registo_sintetico()
+        rec["diagnostico"]["consultas"][0]["trace"]["rrf"].append(
+            {**chunk("g", "Associated Researchers"), "source_file": "enriched_sse.md", "rank": 4, "rrf": 0.1, "rank_bm25": 4, "rank_vetorial": None})
+        linhas, frac = analyze_traces.alinhamento_rotulos({7: rec}, entidades)
+        assert "associated researchers" not in " ".join(linhas)
+
+    def test_origin_table_separates_question_entities_from_the_second_hop(self, entidades):
+        rec = registo_sintetico()
+        por_chave = {(e.tipo, e.nome): e for e in entidades}
+        golds = gold.ouro({"question": rec["question"], "ground_truth": rec["ground_truth"]}, entidades)
+        linhas = analyze_traces.analisar_entidades(rec, golds, por_chave, "estrito")
+        texto = "\n".join(analyze_traces.seccao_origem(linhas, "estrito"))
+        # Ana is named in the question (kept); the project and Bruno only in the answer (cut / never retrieved)
+        assert "1 nomeadas na pergunta, 2 só na resposta" in texto
+
     def test_main_writes_the_report_and_the_csvs(self, tmp_path, corpus_path, monkeypatch):
         (tmp_path / "traces.jsonl").write_text(json.dumps(registo_sintetico()) + "\n", encoding="utf-8")
         monkeypatch.setenv("DIAG_OUT_DIR", str(tmp_path))

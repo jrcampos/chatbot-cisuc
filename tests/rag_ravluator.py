@@ -51,6 +51,8 @@ ANSWER_RELEVANCY_STRICTNESS = int(os.getenv("ANSWER_RELEVANCY_STRICTNESS", "3"))
 RAG_API_URL = os.environ["RAG_API_URL"]  # via orquestrador (RAG não exposto)
 ORCHESTRATOR_AVALIACAO_URL = os.environ["ORCHESTRATOR_AVALIACAO_URL"]
 ORCHESTRATOR_TIMEOUT = int(os.environ["ORCHESTRATOR_TIMEOUT"])
+ORCHESTRATOR_RETRIES = int(os.environ["ORCHESTRATOR_RETRIES"])
+ORCHESTRATOR_RETRY_DELAY = int(os.environ["ORCHESTRATOR_RETRY_DELAY"])
 
 # Ficheiros de Estado (tests/qa_generation/output/, já gitignored)
 QA_GENERATION_OUTPUT_DIR = SCRIPT_DIR / "qa_generation" / "output"
@@ -197,21 +199,31 @@ def fase_2_executar_rag_local():
         
         # Resposta e contextos vêm da mesma chamada ao pipeline de produção
         alvos, contexts, answer, erro = [], [], "", None
-        try:
-            resp = requests.post(ORCHESTRATOR_AVALIACAO_URL, json={"pergunta": pergunta}, timeout=ORCHESTRATOR_TIMEOUT)
-            resp.raise_for_status()
+        # Falhas transitórias (timeout, 5xx, ligação cortada pelo Ollama partilhado) repetem-se até
+        # ORCHESTRATOR_RETRIES vezes; um 4xx é erro do pedido e não se repete.
+        for tentativa in range(1, ORCHESTRATOR_RETRIES + 2):
+            erro = None
             try:
-                dados_resp = resp.json()
-            except ValueError as e:
-                raise RuntimeError(
-                    f"resposta não é JSON válido (status={resp.status_code}, "
-                    f"content-type={resp.headers.get('Content-Type')!r}, elapsed={resp.elapsed}, "
-                    f"body[:200]={resp.text[:200]!r}): {e}"
-                ) from e
-            alvos, contexts, answer = dados_resp["alvos"], dados_resp["contexts"], dados_resp["response"].strip()
-        except Exception as e:
-            erro = str(e)
-            print(f"   [ERRO ORQUESTRADOR] {e}")
+                resp = requests.post(ORCHESTRATOR_AVALIACAO_URL, json={"pergunta": pergunta}, timeout=ORCHESTRATOR_TIMEOUT)
+                resp.raise_for_status()
+                try:
+                    dados_resp = resp.json()
+                except ValueError as e:
+                    raise RuntimeError(
+                        f"resposta não é JSON válido (status={resp.status_code}, "
+                        f"content-type={resp.headers.get('Content-Type')!r}, elapsed={resp.elapsed}, "
+                        f"body[:200]={resp.text[:200]!r}): {e}"
+                    ) from e
+                alvos, contexts, answer = dados_resp["alvos"], dados_resp["contexts"], dados_resp["response"].strip()
+                break
+            except Exception as e:
+                erro = str(e)
+                print(f"   [ERRO ORQUESTRADOR] {e}")
+                estado = getattr(getattr(e, "response", None), "status_code", None)
+                if (estado is not None and estado < 500) or tentativa > ORCHESTRATOR_RETRIES:
+                    break
+                print(f"   [REPETIR {tentativa}/{ORCHESTRATOR_RETRIES}] a aguardar {ORCHESTRATOR_RETRY_DELAY}s")
+                time.sleep(ORCHESTRATOR_RETRY_DELAY)
 
         ragas_dataset.append({
             "question": pergunta,

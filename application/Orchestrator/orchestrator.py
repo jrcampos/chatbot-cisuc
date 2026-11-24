@@ -100,12 +100,12 @@ app.add_middleware(
 
 # 1. Target Extractor: Usamos o SLM Rápido aqui!
 prompt_extracao = ChatPromptTemplate.from_messages([
-    ("system", "A tua tarefa é extrair as palavras-chave principais desta pergunta do utilizador para usar num motor de busca.\n"
-                "REGRA 1: Se a pergunta contiver um NOME PRÓPRIO (ex: pessoa ou projeto), devolve APENAS esse nome.\n"
-                "REGRA 2: Se não houver nome próprio, devolve os 3 conceitos mais importantes, preferencialmente traduzidos para INGLÊS.\n"
-                "REGRA 3: Se a pergunta referenciar MAIS DE UMA entidade nomeada (ex: uma pessoa E um projeto, ou um grupo E um projeto), "
-                "devolve cada entidade separadamente, separadas por ' | ' (ex: 'João Silva | Projeto XPTO').\n"
-                "Devolve APENAS o texto de pesquisa, sem aspas, sem pontuação extra e sem explicações."),
+    ("system", "Your task is to extract the main keywords from this user question to use in a search engine.\n"
+                "RULE 1: If the question contains a PROPER NAME (e.g. a person or a project), return ONLY that name.\n"
+                "RULE 2: If there is no proper name, return the 3 most important concepts, preferably translated into ENGLISH.\n"
+                "RULE 3: If the question refers to MORE THAN ONE named entity (e.g. a person AND a project, or a group AND a project), "
+                "return each entity separately, separated by ' | ' (e.g. 'João Silva | Projeto XPTO').\n"
+                "Return ONLY the search text, without quotes, without extra punctuation and without explanations."),
     ("human", "{pergunta}")
 ])
 extrator_alvos = prompt_extracao | slm_extrator | StrOutputParser()

@@ -253,3 +253,74 @@ class TestQueryCache:
         retrieval.get_relevant_chunks("Topic", top_k=3)
 
         assert engine.bm25.calls == 3
+
+
+class TestTrace:
+    """The diagnostics trace must observe the pipeline without changing it."""
+
+    def test_traced_call_returns_the_same_chunks(self, engine, monkeypatch):
+        monkeypatch.setattr(retrieval, "QUERY_CACHE_SIZE", 0)  # compare two real runs, not a cache hit
+        plain = retrieval.get_relevant_chunks("topic", top_k=3)
+        trace = {}
+        traced = retrieval.get_relevant_chunks("topic", top_k=3, trace=trace)
+
+        assert traced == plain
+
+    def test_traced_call_skips_the_cache_both_ways(self, engine):
+        retrieval.get_relevant_chunks("topic", top_k=15)  # fills the cache
+        calls = engine.bm25.calls
+
+        retrieval.get_relevant_chunks("topic", top_k=15, trace={})
+        assert engine.bm25.calls == calls + 1  # ran every stage despite the cached entry
+
+        retrieval._query_cache.clear()
+        retrieval.get_relevant_chunks("other", top_k=15, trace={})
+        assert len(retrieval._query_cache) == 0  # and wrote nothing
+
+    def test_records_every_stage_with_scores(self, engine):
+        trace = {}
+        resultados = retrieval.get_relevant_chunks("topic", top_k=3, trace=trace)
+
+        assert [d["rank"] for d in trace["bm25"]["docs"]] == [1, 2, 3]
+        assert len(trace["vetorial"]["docs"]) == 3
+        # chunk 2 was found by both retrievers; chunks 0-1 only by BM25, 3-4 only by the vector one
+        por_texto = {e["texto"]: e for e in trace["rrf"]}
+        assert por_texto["chunk 2"]["rank_bm25"] == 3 and por_texto["chunk 2"]["rank_vetorial"] == 1
+        assert por_texto["chunk 0"]["rank_vetorial"] is None
+        assert [e["rank"] for e in trace["rrf"]] == [1, 2, 3, 4, 5]
+        # cross-encoder: best score first, scores kept (the fake scores chunk i as i)
+        assert [e["score_ce"] for e in trace["rerank"]] == [4.0, 3.0, 2.0, 1.0, 0.0]
+        assert [e["rank_ce"] for e in trace["rerank"]] == [1, 2, 3, 4, 5]
+        # final ids are the returned chunks, in the same order
+        assert len(trace["final"]) == 3
+        ids_por_texto = {e["texto"]: e["id"] for e in trace["rrf"]}
+        assert trace["final"] == [ids_por_texto[r["text"]] for r in resultados]
+        assert trace["pool_size"] == 20 and len(trace["pool"]) == 5  # max(3*2, 20); only 5 candidates exist
+
+    def test_failed_retriever_is_marked_not_empty(self, engine):
+        engine.vector.error = RuntimeError("boom")
+        trace = {}
+        retrieval.get_relevant_chunks("topic", top_k=3, trace=trace)
+
+        assert trace["vetorial"] == {"erro": "boom", "docs": []}
+        assert trace["bm25"]["erro"] is None
+        assert trace["completo"] is False
+
+    def test_missing_retriever_is_marked(self, engine, monkeypatch):
+        monkeypatch.setattr(retrieval, "retriever_palavras_chave", None)
+        trace = {}
+        retrieval.get_relevant_chunks("topic", top_k=3, trace=trace)
+
+        assert trace["bm25"] == {"erro": "retriever indisponível", "docs": []}
+        assert trace["completo"] is False
+
+    def test_chunk_id_is_the_same_in_the_rag_and_in_the_orchestrator(self):
+        # Two implementations in two containers: the analysis joins their output by this id.
+        orchestrator_dir = str(REPO_ROOT / "application" / "Orchestrator")
+        if orchestrator_dir not in sys.path:
+            sys.path.insert(0, orchestrator_dir)
+        import diagnostics
+
+        d = doc("some text", source_file="p/x.md")
+        assert retrieval._ref(d)["id"] == diagnostics.id_chunk("p/x.md", "some text")
+        assert retrieval._ref(doc("t", source_file=""))["id"] == diagnostics.id_chunk("", "t")

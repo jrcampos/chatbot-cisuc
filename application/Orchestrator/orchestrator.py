@@ -23,12 +23,15 @@ import uvicorn
 from typing import Generator, Any, AsyncGenerator
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_openai import ChatOpenAI
-from rag_client import pesquisar_varias
+import diagnostics
+from rag_client import pesquisar_varias, pesquisar_varias_com_traco
 
 # ===== Environment Configuration =====
 # RAG Configuration
 RAG_API_URL: str = os.environ["RAG_API_URL"]
 TOP_K: int = int(os.environ["RAG_TOP_K"])
+# Enables POST /chat/diagnostico (per-stage record of one question). Off: the endpoint answers 404.
+DIAGNOSTICS: bool = os.environ["ORCH_DIAGNOSTICS"].strip().lower() == "true"
 
 # Models Configuration
 LLM_PROVIDER: str = os.environ["LLM_PROVIDER"].lower()
@@ -132,6 +135,9 @@ gerador_resposta = prompt_resposta | llm_principal | StrOutputParser()
 class ChatRequest(BaseModel):
     pergunta: str = Field(..., description="The user's question to be processed.")
 
+class DiagnosticoRequest(ChatRequest):
+    gerar: bool = Field(default=True, description="False stops after retrieval (no answer is generated).")
+
 class QueryRequest(BaseModel):
     query: str = Field(..., description="The search string to find relevant chunks for.")
     top_k: int = Field(default=15, description="Number of relevant documents to return.")
@@ -155,20 +161,39 @@ def intercalar_resultados(listas: list[list[dict[str, Any]]], limite: int) -> li
                     saida.append(doc)
     return saida[:limite]
 
-def recuperar_contexto(pergunta: str) -> tuple[list[str], list[dict[str, Any]]]:
+def recuperar_contexto(pergunta: str, diagnostico: dict[str, Any] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
     """Shared retrieval path for /chat and /chat/avaliacao (evaluation uses the same code).
     Queries the RAG with the SLM keywords (one per entity, REGRA 3) AND with the full
-    question: keywords alone lose the descriptive part ("investigador com foco em X")."""
+    question: keywords alone lose the descriptive part ("investigador com foco em X").
+
+    `diagnostico`, only passed by /chat/diagnostico, is filled with what each stage saw (raw SLM
+    output, queries, each query's RAG trace and results, times). The retrieval itself is the same."""
     tempo_extracao_start = time.time()
     alvo_limpo = extrator_alvos.invoke({"pergunta": pergunta}).strip()
-    print(f"\n[DEBUG] Alvo fixado pelo SLM: '{alvo_limpo}' (Demorou: {time.time() - tempo_extracao_start:.2f}s)")
+    extracao_s = time.time() - tempo_extracao_start
+    print(f"\n[DEBUG] Alvo fixado pelo SLM: '{alvo_limpo}' (Demorou: {extracao_s:.2f}s)")
 
     alvos = [a.strip() for a in alvo_limpo.split("|") if a.strip()] or [alvo_limpo]
     print(f"[DEBUG] A pedir informações à API RAG para a pergunta completa e os alvos: {alvos}")
 
     # A failing RAG call raises HTTP 502 (rag_client.pesquisar): empty context is never silent.
     # Results come back in query order (full question first, then the keywords).
-    resultados_pergunta, *resultados_por_alvo = pesquisar_varias([pergunta, *alvos])
+    consultas = [pergunta, *alvos]
+    if diagnostico is None:
+        resultados_pergunta, *resultados_por_alvo = pesquisar_varias(consultas)
+    else:
+        recuperacao_start = time.time()
+        pares = pesquisar_varias_com_traco(consultas)
+        resultados_pergunta, *resultados_por_alvo = [resultados for resultados, _ in pares]
+        diagnostico.update({
+            "saida_slm": alvo_limpo,
+            "alvos": alvos,
+            "consultas": consultas,
+            "tracos": [traco for _, traco in pares],
+            "resultados": [resultados for resultados, _ in pares],
+            "extracao_s": extracao_s,
+            "recuperacao_s": time.time() - recuperacao_start,
+        })
 
     # The full question gets half of the TOP_K slots; the keyword queries share the other half.
     resultados_alvos = intercalar_resultados(resultados_por_alvo, TOP_K)
@@ -214,6 +239,26 @@ def chat_avaliacao_endpoint(request: ChatRequest) -> dict[str, Any]:
         "contexts": [doc["text"] for doc in documentos],
         "response": resposta,
     }
+
+# Same pipeline as /chat/avaliacao, plus a record of what every stage saw (raw SLM output, each
+# query's BM25 / vector / fusion / cross-encoder trace, the merge, the answer). For finding where
+# a question goes wrong; off unless ORCH_DIAGNOSTICS=true.
+@app.post("/chat/diagnostico", summary="Per-stage record of one question (diagnostics).")
+def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
+    if not DIAGNOSTICS:
+        raise HTTPException(status_code=404, detail="Diagnostics disabled (ORCH_DIAGNOSTICS=false).")
+    inicio = time.time()
+    coleta: dict[str, Any] = {}
+    _, documentos = recuperar_contexto(request.pergunta, diagnostico=coleta)
+    resposta, geracao_s = None, None
+    if request.gerar:
+        geracao_start = time.time()
+        resposta = gerador_resposta.invoke({"context": formatar_contexto(documentos), "input": request.pergunta})
+        geracao_s = time.time() - geracao_start
+    config = {"top_k": TOP_K, "modelo_slm": SLM_MODEL, "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE}
+    return diagnostics.montar_diagnostico(
+        request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config
+    )
 
 # The RAG API is not exposed outside the Docker network: retrieval queries from
 # outside (e.g. the evaluation script) go through here.

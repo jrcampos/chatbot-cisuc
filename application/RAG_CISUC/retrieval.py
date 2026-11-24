@@ -14,6 +14,7 @@ from __future__ import annotations
 import chromadb
 from chromadb.api import ClientAPI
 import copy
+import hashlib
 import os
 import threading
 import time
@@ -151,8 +152,9 @@ def _rrf_key(doc: Document) -> str:
 _reranker_lock = threading.Lock()
 
 
-def _rerank_pool(candidates: list[Document], query: str, top_k: int) -> list[Document]:
-    """Score each (query, chunk) pair with the cross-encoder and keep the top_k."""
+def _rerank_com_pontuacoes(candidates: list[Document], query: str) -> list[tuple[Document, Any]]:
+    """Score each (query, chunk) pair with the cross-encoder: (doc, score) pairs, best first.
+    Shared by _rerank_pool and the diagnostics trace, so both order the chunks identically."""
     if not candidates:
         return []
 
@@ -160,8 +162,26 @@ def _rerank_pool(candidates: list[Document], query: str, top_k: int) -> list[Doc
     # only fight over the same CPU threads (same total throughput, far worse latency).
     with _reranker_lock:
         scores = reranker.predict([(query, doc.page_content) for doc in candidates])
-    ranked = sorted(zip(candidates, scores), key=lambda pair: float(pair[1]), reverse=True)
-    return [doc for doc, _ in ranked][:top_k]
+    return sorted(zip(candidates, scores), key=lambda pair: float(pair[1]), reverse=True)
+
+
+def _rerank_pool(candidates: list[Document], query: str, top_k: int) -> list[Document]:
+    """Score each (query, chunk) pair with the cross-encoder and keep the top_k."""
+    return [doc for doc, _ in _rerank_com_pontuacoes(candidates, query)][:top_k]
+
+
+def _ref(doc: Document) -> dict[str, Any]:
+    """Short identity of a chunk for the diagnostics trace. `id` is stable across queries
+    (hash of the same key the fusion dedups on), so one chunk can be followed through the stages."""
+    md = doc.metadata or {}
+    return {
+        "id": hashlib.sha1(_rrf_key(doc).encode("utf-8")).hexdigest()[:12],
+        "source_file": md.get("source_file", ""),
+        "entidade": md.get("Entity_Name", ""),
+        "tipo": md.get("type", ""),
+        "secao": md.get("Section", ""),
+        "item": md.get("Item_Name", ""),
+    }
 
 
 # LRU cache of final results per (query, top_k). Hand-rolled instead of functools.lru_cache
@@ -193,7 +213,7 @@ def _cache_put(key: tuple[str, int], resultados: list[dict[str, Any]]) -> None:
             _query_cache.popitem(last=False)
 
 
-def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
+def get_relevant_chunks(query: str, top_k: int = 15, trace: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """
     Perform a weighted hybrid search using both BM25 and Vector retrievers.
     
@@ -204,6 +224,9 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     Args:
         query: The user's search query.
         top_k: The final number of unique relevant chunks to return.
+        trace: Optional dict filled with what every stage saw (BM25, vector, fusion, pool,
+            cross-encoder scores, final order). A traced call skips the result cache (read and
+            write) so that every stage really runs; the returned chunks are the same.
 
     Returns:
         list[dict[str, Any]]: A list of document dicts with 'text' and 'metadata'.
@@ -213,7 +236,7 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     print(f"\n[RAG DEBUG] A procurar a query: '{query}'")
 
     cache_key = (query, top_k)
-    cached = _cache_get(cache_key)
+    cached = _cache_get(cache_key) if trace is None else None
     if cached is not None:
         print(f"[RAG DEBUG] cache HIT ({len(cached)} documentos).")
         return cached
@@ -222,32 +245,40 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     
     # 2. Execute retrievers in parallel (lexical)
     bm25_docs: list[Document] = []
+    bm25_erro: str | None = None
     if retriever_palavras_chave is not None:
         try:
             bm25_docs = retriever_palavras_chave.invoke(query)
             print(f"[RAG DEBUG] BM25 encontrou: {len(bm25_docs)} docs.")
         except Exception as e:
             completo = False
+            bm25_erro = str(e)
             print(f"[ERRO BM25] {e}")
     else:
         completo = False
+        bm25_erro = "retriever indisponível"
 
     # 3. Execute retrievers in parallel (semantic)
     vector_docs: list[Document] = []
+    vector_erro: str | None = None
     if retriever_vetorial is not None:
         try:
             vector_docs = retriever_vetorial.invoke(query)
             print(f"[RAG DEBUG] Vetores (Cosseno) encontrou: {len(vector_docs)} docs.")
         except Exception as e:
             completo = False
+            vector_erro = str(e)
             print(f"[ERRO VETORES] {e}")
     else:
         completo = False
+        vector_erro = "retriever indisponível"
 
     # 4. Score Fusion (Weighted RRF)
     scores: dict[str, dict[str, Any]] = {}
+    # 1-based rank each retriever gave a chunk (first occurrence), only read by the trace.
+    ranks: dict[str, dict[str, int]] = {}
 
-    def apply_rrf(docs: list[Document], weight: float) -> None:
+    def apply_rrf(docs: list[Document], weight: float, nome: str) -> None:
         """Helper to apply rank-based scoring to the global scores map."""
         for rank, doc in enumerate(docs):
             key = _rrf_key(doc)
@@ -255,9 +286,10 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
                 scores[key] = {"doc": doc, "score": 0.0}
             # Weighted contribution based on reciprocal rank
             scores[key]["score"] += weight * (1.0 / (rank + 1))
+            ranks.setdefault(key, {}).setdefault(nome, rank + 1)
 
-    apply_rrf(bm25_docs, retriever_weights["bm25"])
-    apply_rrf(vector_docs, retriever_weights["vector"])
+    apply_rrf(bm25_docs, retriever_weights["bm25"], "bm25")
+    apply_rrf(vector_docs, retriever_weights["vector"], "vetorial")
 
     # 5. Widen the pool past RRF, then rerank semantically with the cross-encoder.
     sorted_entries = sorted(scores.values(), key=lambda x: x["score"], reverse=True)
@@ -265,11 +297,17 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     pool_docs = [entry["doc"] for entry in sorted_entries[:pool_size]]
 
     rerank_start = time.time()
-    top_docs = _rerank_pool(pool_docs, query, top_k)
+    if trace is None:
+        top_docs = _rerank_pool(pool_docs, query, top_k)
+    else:
+        # Same helper _rerank_pool uses, but keeping the scores for the trace.
+        reranked = _rerank_com_pontuacoes(pool_docs, query)
+        top_docs = [doc for doc, _ in reranked][:top_k]
+    rerank_s = time.time() - rerank_start
 
     print(
         f"[RAG DEBUG] RRF + Reranking retornaram: {len(top_docs)} documentos "
-        f"(pool: {len(pool_docs)}, rerank: {time.time() - rerank_start:.2f}s)."
+        f"(pool: {len(pool_docs)}, rerank: {rerank_s:.2f}s)."
     )
 
     # 6. Format results for JSON serialization
@@ -280,7 +318,36 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
             "metadata": getattr(doc, "metadata", {}) or {}
         })
 
-    if completo and resultados:
+    if trace is not None:
+        trace.update({
+            "query": query,
+            "top_k": top_k,
+            "pool_size": pool_size,
+            "completo": completo,
+            "rerank_s": round(rerank_s, 3),
+            # A retriever that failed or is missing says so (erro), instead of looking like "0 hits".
+            "bm25": {"erro": bm25_erro, "docs": [{**_ref(d), "rank": i + 1} for i, d in enumerate(bm25_docs)]},
+            "vetorial": {"erro": vector_erro, "docs": [{**_ref(d), "rank": i + 1} for i, d in enumerate(vector_docs)]},
+            # Fusion output: every candidate, best first. `texto` is a prefix, enough to look for a name.
+            "rrf": [
+                {
+                    **_ref(e["doc"]),
+                    "rank": i + 1,
+                    "rrf": round(e["score"], 6),
+                    "rank_bm25": ranks.get(_rrf_key(e["doc"]), {}).get("bm25"),
+                    "rank_vetorial": ranks.get(_rrf_key(e["doc"]), {}).get("vetorial"),
+                    "texto": e["doc"].page_content[:240],
+                }
+                for i, e in enumerate(sorted_entries)
+            ],
+            "pool": [_ref(d)["id"] for d in pool_docs],
+            "rerank": [
+                {"id": _ref(d)["id"], "rank_ce": i + 1, "score_ce": float(s)}
+                for i, (d, s) in enumerate(reranked)
+            ],
+            "final": [_ref(d)["id"] for d in top_docs],
+        })
+    elif completo and resultados:
         _cache_put(cache_key, resultados)
         print("[RAG DEBUG] cache MISS (guardado).")
     else:

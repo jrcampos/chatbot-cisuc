@@ -75,14 +75,16 @@ class QueryRequest(BaseModel):
     """
     query: str = Field(..., description="The search string to find relevant chunks for.")
     top_k: int = Field(default=15, description="Number of relevant documents to return.")
+    debug: bool = Field(default=False, description="Also return what every retrieval stage saw (skips the result cache).")
 
 class QueryResponse(BaseModel):
     """
     Data model for the document retrieval response.
     """
     results: list[dict[str, Any]] = Field(..., description="List of retrieved document chunks with metadata.")
+    trace: dict[str, Any] | None = Field(default=None, description="Per-stage trace, only present when debug=true.")
 
-@app.post("/query", response_model=QueryResponse, summary="Retrieve relevant document chunks.")
+@app.post("/query", response_model=QueryResponse, response_model_exclude_none=True, summary="Retrieve relevant document chunks.")
 def query_docs(request: QueryRequest) -> dict[str, Any]:
     """
     Handles retrieval requests from the Orchestrator.
@@ -91,6 +93,10 @@ def query_docs(request: QueryRequest) -> dict[str, Any]:
     fused list of the most relevant content segments.
     """
     try:
+        if request.debug:
+            trace: dict[str, Any] = {}
+            results = get_relevant_chunks(request.query, request.top_k, trace=trace)
+            return {"results": results, "trace": trace}
         results = get_relevant_chunks(request.query, request.top_k)
         return {"results": results}
     except Exception as e:

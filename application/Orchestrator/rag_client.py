@@ -22,15 +22,20 @@ REQUEST_TIMEOUT: float = float(os.environ["RAG_REQUEST_TIMEOUT"])
 MAX_PARALLEL: int = int(os.environ["ORCH_RAG_MAX_PARALLEL"])
 
 
-def pesquisar(consulta: str, timeout: float) -> list[dict[str, Any]]:
-    """One RAG query. Any failure raises HTTP 502: an empty list would be indistinguishable
-    from "no relevant context" and the LLM would answer (and be evaluated) without any."""
+def _consultar(consulta: str, timeout: float, debug: bool) -> dict[str, Any]:
+    """One RAG call; returns the response body (`results`, plus `trace` when `debug`).
+    Any failure raises HTTP 502: an empty list would be indistinguishable from
+    "no relevant context" and the LLM would answer (and be evaluated) without any."""
+    corpo: dict[str, Any] = {"query": consulta, "top_k": TOP_K}
+    if debug:
+        corpo["debug"] = True
     try:
-        resposta = requests.post(
-            RAG_API_URL, json={"query": consulta, "top_k": TOP_K}, timeout=timeout
-        )
+        resposta = requests.post(RAG_API_URL, json=corpo, timeout=timeout)
         resposta.raise_for_status()
-        return resposta.json()["results"]
+        dados = resposta.json()
+        if "results" not in dados or (debug and "trace" not in dados):
+            raise KeyError("results" if "results" not in dados else "trace")
+        return dados
     except (requests.RequestException, ValueError, KeyError) as e:
         print(f"[ERRO] Falha ao comunicar com a API RAG para '{consulta[:60]}': {e}")
         raise HTTPException(
@@ -38,12 +43,23 @@ def pesquisar(consulta: str, timeout: float) -> list[dict[str, Any]]:
         ) from e
 
 
-def pesquisar_varias(consultas: list[str]) -> list[list[dict[str, Any]]]:
-    """Run several queries and return the result lists in the SAME order as `consultas`
+def pesquisar(consulta: str, timeout: float) -> list[dict[str, Any]]:
+    """One RAG query: the result chunks."""
+    return _consultar(consulta, timeout, False)["results"]
+
+
+def pesquisar_com_traco(consulta: str, timeout: float) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """One RAG query asking for the per-stage trace: (result chunks, trace)."""
+    dados = _consultar(consulta, timeout, True)
+    return dados["results"], dados["trace"]
+
+
+def _varias(consultas: list[str], consultar: Any) -> list[Any]:
+    """Run `consultar(consulta, timeout)` for each query, results in the SAME order as `consultas`
     (intercalar_resultados is order-sensitive)."""
     workers = min(MAX_PARALLEL, len(consultas))
     if workers <= 1:
-        return [pesquisar(c, REQUEST_TIMEOUT) for c in consultas]
+        return [consultar(c, REQUEST_TIMEOUT) for c in consultas]
 
     # The RAG serialises the cross-encoder, so up to `workers` requests can be queued behind
     # each other. A request's wait is then at most `workers` service times: scale the timeout
@@ -51,9 +67,19 @@ def pesquisar_varias(consultas: list[str]) -> list[list[dict[str, Any]]]:
     timeout = REQUEST_TIMEOUT * workers
     executor = ThreadPoolExecutor(max_workers=workers)
     try:
-        futuros = [executor.submit(pesquisar, c, timeout) for c in consultas]
+        futuros = [executor.submit(consultar, c, timeout) for c in consultas]
         return [
             f.result() for f in futuros
         ]  # in submission order; first failure raises
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
+
+
+def pesquisar_varias(consultas: list[str]) -> list[list[dict[str, Any]]]:
+    """Run several queries and return the result lists in the SAME order as `consultas`."""
+    return _varias(consultas, pesquisar)
+
+
+def pesquisar_varias_com_traco(consultas: list[str]) -> list[tuple[list[dict[str, Any]], dict[str, Any]]]:
+    """Same as pesquisar_varias, but each item is (result chunks, per-stage trace)."""
+    return _varias(consultas, pesquisar_com_traco)

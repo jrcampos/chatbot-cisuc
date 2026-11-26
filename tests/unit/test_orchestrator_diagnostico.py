@@ -24,6 +24,7 @@ for chave, valor in {
     "RAG_REQUEST_TIMEOUT": "5",
     "ORCH_RAG_MAX_PARALLEL": "1",
     "ORCH_DIAGNOSTICS": "true",
+    "ORCH_MAX_CHUNKS_PER_ENTITY": "0",
     "LLM_PROVIDER": "ollama",
     "LLM_TEMPERATURE": "0.5",
     "MODEL_SLM": "fake-slm",
@@ -145,3 +146,40 @@ class TestChatDiagnostico:
         client.post("/chat/avaliacao", json={"pergunta": PERGUNTA})
 
         assert pedidos and all("debug" not in p for p in pedidos)
+
+
+class TestLimitePorEntidade:
+    """ORCH_MAX_CHUNKS_PER_ENTITY: 0 keeps the original merge; N puts at most N chunks per entity first."""
+
+    def textos(self, client):
+        return client.post("/chat/avaliacao", json={"pergunta": PERGUNTA}).json()["contexts"]
+
+    def test_off_keeps_the_original_merge(self, client, monkeypatch):
+        monkeypatch.setattr(orchestrator, "MAX_CHUNKS_PER_ENTITY", 0)
+        assert self.textos(client) == ["q1", "shared", "x1", "q2"]
+
+    def test_on_gives_the_slots_to_other_entities_before_a_second_chunk_of_the_same_one(self, client, monkeypatch):
+        monkeypatch.setattr(orchestrator, "MAX_CHUNKS_PER_ENTITY", 1)
+        # Ana had q1, shared, a1, a2 in the merge order; now only q1 comes before Bia / Cris / XPTO
+        assert self.textos(client) == ["q1", "x1", "q2", "q3"]
+
+    def test_diagnostics_endpoint_follows_the_same_rule(self, client, monkeypatch):
+        monkeypatch.setattr(orchestrator, "MAX_CHUNKS_PER_ENTITY", 1)
+        avaliacao = self.textos(client)
+        diag = client.post("/chat/diagnostico", json={"pergunta": PERGUNTA}).json()
+        assert [c["texto"] for c in diag["intercalacao"]["ordem"]] == avaliacao
+        assert diag["config"]["max_chunks_por_entidade"] == 1
+
+    def test_limit_only_reorders_when_entities_are_missing_it_still_fills_the_slots(self):
+        docs = [chunk(t, "f.md", "Ana") for t in ("a", "b", "c")] + [chunk("z", "g.md", "Zé")]
+        assert [d["text"] for d in orchestrator.limitar_por_entidade(docs, 1, 3)] == ["a", "z", "b"]
+        assert [d["text"] for d in orchestrator.limitar_por_entidade(docs, 9, 4)] == ["a", "b", "c", "z"]
+
+    def test_entity_key(self):
+        pessoa = {"text": "t", "metadata": {"source_file": "enriched_api-users.md", "Entity_Name": "João  Silva", "type": "researcher_profile"}}
+        outra = {"text": "t", "metadata": {"source_file": "enriched_api-users.md", "Entity_Name": "joao silva", "type": "researcher_profile"}}
+        grupo = {"text": "t", "metadata": {"source_file": "p/enriched_sse.md", "Entity_Name": "Overview", "type": "research_group"}}
+        com_cabecalho = {"text": "[About: Ana Silva | x] ...", "metadata": {"source_file": "f.md", "type": "x"}}
+        assert orchestrator.chave_entidade(pessoa) == orchestrator.chave_entidade(outra) == "joao silva"
+        assert orchestrator.chave_entidade(grupo) == "p/enriched_sse.md"
+        assert orchestrator.chave_entidade(com_cabecalho) == "ana silva"

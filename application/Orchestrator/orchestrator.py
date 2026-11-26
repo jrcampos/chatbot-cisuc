@@ -10,8 +10,10 @@ It handles:
 """
 from __future__ import annotations
 import os
+import re
 import requests
 import time
+import unicodedata
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -32,6 +34,9 @@ RAG_API_URL: str = os.environ["RAG_API_URL"]
 TOP_K: int = int(os.environ["RAG_TOP_K"])
 # Enables POST /chat/diagnostico (per-stage record of one question). Off: the endpoint answers 404.
 DIAGNOSTICS: bool = os.environ["ORCH_DIAGNOSTICS"].strip().lower() == "true"
+# Experiment: at most this many chunks of the same entity come before the chunks of other entities in the final
+# context (the rest only fill the TOP_K slots). 0 = off: the original merge, unchanged.
+MAX_CHUNKS_PER_ENTITY: int = int(os.environ["ORCH_MAX_CHUNKS_PER_ENTITY"])
 
 # Models Configuration
 LLM_PROVIDER: str = os.environ["LLM_PROVIDER"].lower()
@@ -146,8 +151,8 @@ class QueryRequest(BaseModel):
 # Main Logic (Streaming)
 # ---------------------------------------------------------
 
-def intercalar_resultados(listas: list[list[dict[str, Any]]], limite: int) -> list[dict[str, Any]]:
-    """Round-robin merge of several RAG result lists, deduplicated, cut to `limite`.
+def intercalar_resultados(listas: list[list[dict[str, Any]]], limite: int | None) -> list[dict[str, Any]]:
+    """Round-robin merge of several RAG result lists, deduplicated, cut to `limite` (None = no cut).
     Interleaving keeps every query represented after the TOP_K cut."""
     vistos: set[tuple[str, str]] = set()
     saida: list[dict[str, Any]] = []
@@ -160,6 +165,32 @@ def intercalar_resultados(listas: list[list[dict[str, Any]]], limite: int) -> li
                     vistos.add(chave)
                     saida.append(doc)
     return saida[:limite]
+
+def chave_entidade(doc: dict[str, Any]) -> str:
+    """What a chunk is about: the group's file for a group (its Entity_Name is only a section title), else the
+    Entity_Name (or the 'About: X' header of the text). Not source_file: all researchers share one file."""
+    md = doc.get("metadata", {}) or {}
+    if md.get("type") == "research_group":
+        return md.get("source_file", "")
+    cabecalho = re.search(r"About:\s*([^\]|]+)", doc.get("text", ""))
+    nome = md.get("Entity_Name") or (cabecalho.group(1) if cabecalho else "")
+    normalizado = re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()).strip()
+    return normalizado or doc.get("text", "")
+
+def limitar_por_entidade(ordenados: list[dict[str, Any]], maximo: int, limite: int) -> list[dict[str, Any]]:
+    """Stable reorder: at most `maximo` chunks of each entity first, in their order; the chunks over that limit
+    follow (also in order) and only fill the `limite` slots when there are too few other entities."""
+    contagem: dict[str, int] = {}
+    dentro: list[dict[str, Any]] = []
+    fora: list[dict[str, Any]] = []
+    for doc in ordenados:
+        chave = chave_entidade(doc)
+        if contagem.get(chave, 0) < maximo:
+            contagem[chave] = contagem.get(chave, 0) + 1
+            dentro.append(doc)
+        else:
+            fora.append(doc)
+    return (dentro + fora)[:limite]
 
 def recuperar_contexto(pergunta: str, diagnostico: dict[str, Any] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
     """Shared retrieval path for /chat and /chat/avaliacao (evaluation uses the same code).
@@ -194,6 +225,11 @@ def recuperar_contexto(pergunta: str, diagnostico: dict[str, Any] | None = None)
             "extracao_s": extracao_s,
             "recuperacao_s": time.time() - recuperacao_start,
         })
+
+    if MAX_CHUNKS_PER_ENTITY > 0:
+        # Same merge order, but uncut, then the per-entity limit decides what the TOP_K slots hold.
+        ordenados = intercalar_resultados([resultados_pergunta, intercalar_resultados(resultados_por_alvo, None)], None)
+        return alvos, limitar_por_entidade(ordenados, MAX_CHUNKS_PER_ENTITY, TOP_K)
 
     # The full question gets half of the TOP_K slots; the keyword queries share the other half.
     resultados_alvos = intercalar_resultados(resultados_por_alvo, TOP_K)
@@ -255,7 +291,7 @@ def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
         geracao_start = time.time()
         resposta = gerador_resposta.invoke({"context": formatar_contexto(documentos), "input": request.pergunta})
         geracao_s = time.time() - geracao_start
-    config = {"top_k": TOP_K, "modelo_slm": SLM_MODEL, "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE}
+    config = {"top_k": TOP_K, "max_chunks_por_entidade": MAX_CHUNKS_PER_ENTITY, "modelo_slm": SLM_MODEL, "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE}
     return diagnostics.montar_diagnostico(
         request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config
     )

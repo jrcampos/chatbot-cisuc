@@ -91,6 +91,7 @@ def montar_diagnostico(
     return {
         "pergunta": pergunta,
         "config": config,
+        "qu": coleta.get("qu"),
         "saida_slm": coleta["saida_slm"],
         "alvos": coleta["alvos"],
         "consultas": consultas,

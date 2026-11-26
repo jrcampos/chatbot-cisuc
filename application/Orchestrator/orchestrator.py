@@ -10,6 +10,7 @@ It handles:
 - Streaming response generation using Heavy LLM and LangChain.
 """
 from __future__ import annotations
+import json
 import os
 import re
 import unicodedata
@@ -30,7 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langchain_openai import ChatOpenAI
 import diagnostics
 from qu_integration import QUSettings, QueryUnderstanding
-from rag_client import REQUEST_TIMEOUT, pesquisar, pesquisar_varias, pesquisar_varias_com_traco
+from rag_client import REQUEST_TIMEOUT, pesquisar, pesquisar_com_traco, pesquisar_varias, pesquisar_varias_com_traco
 from routing import (CALLS, CISUC, ROUTING_RULE, build_context, calls_key, cisuc_key, combinar, intercalar_resultados,
                      parse_targets)
 
@@ -300,12 +301,17 @@ def _por_entidade(resultados: list[dict[str, Any]], limite: int) -> list[dict[st
     return saida
 
 
-def preparar_qu(pergunta: str) -> Preparacao | None:
-    """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path."""
+def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Preparacao | None:
+    """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path.
+
+    `diagnostico`, only passed by /chat/diagnostico, is filled in the same shape as the off path's
+    record (one traced RAG call per sub-query), plus a `qu` entry with the plan, the filters and
+    the structured facts."""
     if qu is None:
         return None
     inicio = time.perf_counter()
     plano = qu.plan(pergunta)
+    plano_s = time.perf_counter() - inicio
     if plano is None:
         return None
     direta = qu.direct_answer(plano)
@@ -323,11 +329,36 @@ def preparar_qu(pergunta: str) -> Preparacao | None:
     concursos: list[dict[str, Any]] = []
     if CISUC in fontes:
         listas = []
+        tracos: list[dict[str, Any]] = []
+        recuperacao_start = time.perf_counter()
         for sq in estruturado.queries:
             k = sq.top_k * 3 if sq.diversify else sq.top_k
-            resultados = pesquisar(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
+            if diagnostico is None:
+                resultados = pesquisar(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
+            else:
+                resultados, traco = pesquisar_com_traco(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
+                tracos.append(traco)
             listas.append(_por_entidade(resultados, sq.top_k) if sq.diversify else resultados)
         documentos = intercalar_resultados(listas, TOP_K, cisuc_key)
+        if diagnostico is not None:
+            diagnostico.update({
+                "saida_slm": json.dumps({k: plano.get(k) for k in ("intent", "operation", "topics")}, ensure_ascii=False),
+                "alvos": [e.get("name") or e["id"] for e in plano.get("entities", [])],
+                "consultas": [sq.text for sq in estruturado.queries],
+                "tracos": tracos,
+                "resultados": listas,
+                "extracao_s": plano_s,
+                "recuperacao_s": time.perf_counter() - recuperacao_start,
+                "qu": {
+                    "intent": plano["intent"], "operation": plano.get("operation"), "topics": plano.get("topics", []),
+                    "entities": [{"id": e["id"], "type": e["type"], "name": e.get("name")} for e in plano.get("entities", [])],
+                    "clauses": [{"mode": c.mode, "target": c.target, "n": len(c.ids), "exact": c.exact,
+                                 "ids": c.ids[:200]} for c in estruturado.clauses],
+                    "filters": [sq.where for sq in estruturado.queries],
+                    "facts": estruturado.facts,
+                    "temperature": qu.temperature(plano),
+                },
+            })
     if CALLS in fontes:
         consultas = [pergunta]
         if estruturado.calls_query and estruturado.calls_query != pergunta:
@@ -416,15 +447,31 @@ def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Diagnostics disabled (ORCH_DIAGNOSTICS=false).")
     inicio = time.time()
     coleta: dict[str, Any] = {}
-    fontes, _, documentos, concursos = recuperar_contexto(request.pergunta, diagnostico=coleta)
+    preparacao = None
+    if qu is not None and QU_SETTINGS.mode == "on" and qu.ready:
+        preparacao = preparar_qu(request.pergunta, diagnostico=coleta)
+    if preparacao is None or preparacao.direta is not None:
+        if preparacao is None:
+            coleta.clear()
+            fontes, _, documentos, concursos = recuperar_contexto(request.pergunta, diagnostico=coleta)
+            preparacao = Preparacao(contexto=build_context(documentos, concursos, fontes), documentos=documentos,
+                                    concursos=concursos)
+        else:
+            fontes = ()
+            coleta.update({"saida_slm": "direct answer", "alvos": [], "consultas": [], "tracos": [], "resultados": [],
+                           "extracao_s": time.time() - inicio, "recuperacao_s": 0.0})
+    else:
+        fontes = tuple(f for f, docs in ((CISUC, preparacao.documentos), (CALLS, preparacao.concursos)) if docs)
+    documentos = preparacao.documentos
     resposta, geracao_s = None, None
     if request.gerar:
         geracao_start = time.time()
-        resposta = gerador_resposta.invoke({"context": build_context(documentos, concursos, fontes),
-                                            "input": request.pergunta, "today": date.today().isoformat()})
+        resposta = preparacao.direta if preparacao.direta is not None else _gerador(preparacao.temperatura).invoke(
+            {"context": preparacao.contexto, "input": request.pergunta, "today": date.today().isoformat()})
         geracao_s = time.time() - geracao_start
     config = {"top_k": TOP_K, "max_chunks_por_entidade": MAX_CHUNKS_PER_ENTITY, "modelo_slm": SLM_MODEL,
-              "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE, "fontes": list(fontes)}
+              "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE, "fontes": list(fontes),
+              "qu_mode": QU_SETTINGS.mode}
     return diagnostics.montar_diagnostico(
         request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config
     )

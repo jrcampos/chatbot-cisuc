@@ -207,3 +207,16 @@ def test_published_with_is_coauthorship():
 def test_area_question_about_publications_is_not_everything():
     sp = compile_plan(plan("Publications about AI by Ana Silva", ["publications"], "lookup", ["person:1"]), STORE, Budget())
     assert set(sp.clauses[0].ids) <= {"publication:100", "publication:101"}
+
+
+def test_named_person_with_a_group_is_about_the_person():
+    p = plan("What research areas are associated with Ana Silva in the IS group?", ["groups", "people"], "lookup",
+             ["person:1", "group:is"])
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].mode == "entity"
+    assert {"entity_id": "person:1"} in [q.where for q in sp.queries]
+
+
+def test_named_person_with_explicit_list_still_follows():
+    p = plan("Which projects of the IS group does Ana Silva work on?", ["projects"], "list", ["person:1", "group:is"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].mode == "set"

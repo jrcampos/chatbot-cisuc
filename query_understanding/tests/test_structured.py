@@ -142,3 +142,22 @@ def test_budget_caps_large_sets():
                       Budget(max_rows=30, max_fact_tokens=600))
     assert estimate_tokens(sp.facts) < 800
     assert "200 researchers" in sp.facts and "more not listed here" in sp.facts
+
+
+def test_coauthors_of_a_person_even_when_phrased_as_lookup():
+    sp = compile_plan(plan("Who has co-authored papers with Ana Silva?", ["people"], "lookup", ["person:1"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:2"]
+    assert "co-authors of Ana Silva" in sp.facts
+
+
+def test_coauthors_restricted_to_a_group():
+    p = plan("Which AC researchers co-authored with Ana Silva?", ["people"], "list", ["group:ac", "person:1"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["person:2"]
+    p = plan("Which IS researchers co-authored with Ana Silva?", ["people"], "list", ["group:is", "person:1"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == []
+
+
+def test_project_partners_are_two_hops_without_the_person():
+    sp = compile_plan(plan("Com que investigadores trabalhou Bruno Costa em projetos?", ["people"], "lookup",
+                           ["person:2"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:1"]

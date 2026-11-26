@@ -217,6 +217,7 @@ class Preparacao:
     documentos: list[dict[str, Any]] = field(default_factory=list)
     concursos: list[dict[str, Any]] = field(default_factory=list)
     factos: str = ""
+    conjunto: list[str] = field(default_factory=list)
 
 
 def _por_entidade(resultados: list[dict[str, Any]], limite: int) -> list[dict[str, Any]]:
@@ -277,6 +278,7 @@ def preparar_qu(pergunta: str) -> Preparacao | None:
         documentos=documentos,
         concursos=concursos,
         factos=estruturado.facts,
+        conjunto=[i for c in estruturado.clauses if c.mode == "set" for i in c.ids],
     )
 
 

@@ -33,6 +33,9 @@ LABEL = {"person": "researchers", "project": "projects", "publication": "publica
 SECTION_FOR_TARGET = {"publication": "Publications", "project": "Projects"}
 LEADER_WORDS = {"leader", "leaders", "lead", "leads", "head", "coordinator", "coordinates", "director",
                 "lider", "lidera", "lideres", "coordenador", "coordenadora", "coordena", "responsavel", "diretor"}
+COAUTHOR_WORDS = {"coauthor", "coauthors", "coauthored", "coautor", "coautores", "coautora", "coautoria"}
+PARTNER_WORDS = {"collaborated", "collaborates", "collaborators", "collaborator", "colaborou", "colaboradores",
+                 "colabora", "trabalhou", "worked", "partners", "parceiros"}
 SET_OPERATIONS = {"list", "count"}
 
 
@@ -120,8 +123,18 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
     if anchors and "calls" in (clause.get("topics") or plan.get("topics") or []):
         return _render_entities(text, anchors, None, store, budget)
     cross = [a for a in anchors if target and type_of(a) != target]
+    person_relation = None
+    if target == "person" and any(type_of(a) == "person" for a in anchors):
+        if words & COAUTHOR_WORDS or "co-author" in text.lower() or "co-autor" in text.lower():
+            person_relation = "coauthor"
+        elif words & PARTNER_WORDS:
+            person_relation = "partner"
+        elif operation in SET_OPERATIONS:
+            person_relation = "coauthor"
+    cross = [a for a in cross if not (person_relation and type_of(a) == "person")]
     want_set = target in ("person", "project", "publication", "group") and (
-        operation in SET_OPERATIONS or bool(cross) or (bool(areas) and target in ("person", "project")))
+        operation in SET_OPERATIONS or bool(cross) or bool(person_relation)
+        or (bool(areas) and target in ("person", "project")))
 
     if want_set and target:
         ids: list[str] | None = None
@@ -133,9 +146,23 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
                 type_of(a) == "group" for a in cross) else target
             ids = store.follow(cross, rel_target)
             desc.append(("leaders of " if rel_target == "leader" else "related to ") + ", ".join(store.name(a) for a in cross))
-        elif target == "person" and anchors and operation in SET_OPERATIONS:
-            ids = store.follow(anchors, "person")
-            desc.append("co-authors of " + ", ".join(store.name(a) for a in anchors))
+        elif person_relation == "partner":
+            people = [a for a in anchors if type_of(a) == "person"]
+            ids = sorted(set(store.follow(store.follow(people, "project"), "person")) - set(people))
+            desc.append("project partners of " + ", ".join(store.name(a) for a in people))
+        elif person_relation == "coauthor":
+            people = [a for a in anchors if type_of(a) == "person"]
+            ids = store.follow(people, "person")
+            desc.append("co-authors of " + ", ".join(store.name(a) for a in people))
+        if cross and person_relation and ids is not None:
+            people = [a for a in anchors if type_of(a) == "person"]
+            groups = [a for a in anchors if type_of(a) == "group"]
+            rel = store.follow(store.follow(people, "project"), "person") if person_relation == "partner" \
+                else store.follow(people, "person")
+            members = set(store.follow(groups, "person")) if groups else set(ids)
+            ids = sorted((set(rel) - set(people)) & members)
+            desc = [f"{'project partners' if person_relation == 'partner' else 'co-authors'} of "
+                    + ", ".join(store.name(a) for a in people)] + ([f"in {', '.join(store.name(g) for g in groups)}"] if groups else [])
         if areas and target in ("person", "project"):
             by_area = set().union(*(store.members(a, target) for a in areas))
             ids = sorted(by_area if ids is None else set(ids) & by_area)

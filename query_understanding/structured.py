@@ -33,10 +33,42 @@ LABEL = {"person": "researchers", "project": "projects", "publication": "publica
 SECTION_FOR_TARGET = {"publication": "Publications", "project": "Projects"}
 LEADER_WORDS = {"leader", "leaders", "lead", "leads", "head", "coordinator", "coordinates", "director",
                 "lider", "lidera", "lideres", "coordenador", "coordenadora", "coordena", "responsavel", "diretor"}
-COAUTHOR_WORDS = {"coauthor", "coauthors", "coauthored", "coautor", "coautores", "coautora", "coautoria"}
+COAUTHOR_WORDS = {"coauthor", "coauthors", "coauthored", "coautor", "coautores", "coautora", "coautoria",
+                  "published", "publicou", "publicaram", "publicado"}
+COMMON_WORDS = {"common", "comum", "both", "ambos", "ambas", "shared", "share", "partilham", "partilhados",
+                "together", "juntos", "juntas"}
+# Population nouns: the first one in the question names what is asked for ("which GROUPS do the
+# members of project X belong to" asks for groups, although it also mentions members).
+POPULATION_WORDS: list[tuple[str, str]] = [
+    (r"\b(who|quem|researchers?|investigador(?:a|es|as)?|people|pessoas|members|membros)\b", "person"),
+    (r"\b(projects?|projetos?|projectos?)\b", "project"),
+    (r"\b(groups?|grupos?)\b", "group"),
+    (r"\b(publications?|publica[cç](?:ao|oes|ão|ões)|papers?|artigos?|articles?)\b", "publication"),
+]
+STOP = {"which", "what", "who", "whom", "with", "that", "this", "there", "their", "about", "works", "work", "working",
+        "does", "have", "has", "from", "cisuc", "centre", "center", "research", "researchers", "projects", "people",
+        "quais", "qual", "quem", "como", "trabalha", "trabalham", "sobre", "temos", "existem", "investigadores",
+        "projetos", "projectos", "grupo", "grupos", "group", "groups", "area", "areas", "field", "topic", "topics",
+        "list", "lista", "many", "quantos", "quantas", "todos", "todas", "all", "the", "and", "for", "are", "sao",
+        "dos", "das", "nos", "nas", "uma", "um", "do", "da", "de", "em", "no", "na", "os", "as", "on", "in", "of", "at"}
 PARTNER_WORDS = {"collaborated", "collaborates", "collaborators", "collaborator", "colaborou", "colaboradores",
                  "colabora", "trabalhou", "worked", "partners", "parceiros"}
 SET_OPERATIONS = {"list", "count"}
+
+
+def _words_ordered(text: str) -> list[str]:
+    s = unicodedata.normalize("NFKD", text or "")
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    return re.findall(r"\w+", s)
+
+
+def _criterion(clause: dict[str, Any], plan: dict[str, Any]) -> str | None:
+    """The free-text criterion of a set question ('people who work on X' -> X), from the plan."""
+    for d in plan.get("descriptors") or []:
+        if d.get("ref") in (clause.get("descriptor_refs") or []) or not clause.get("descriptor_refs"):
+            if d.get("attribute") == "research_area" and d.get("value"):
+                return str(d["value"])
+    return None
 
 
 def _words(text: str) -> set[str]:
@@ -88,6 +120,14 @@ class StructuredPlan:
 
 
 def _target(clause: dict[str, Any], plan: dict[str, Any]) -> str | None:
+    text = " ".join(_words_ordered(clause.get("text") or plan.get("query", "")))
+    first = None
+    for pattern, kind in POPULATION_WORDS:
+        m = re.search(pattern, text)
+        if m and (first is None or m.start() < first[0]):
+            first = (m.start(), kind)
+    if first:
+        return first[1]
     for d in plan.get("descriptors") or []:
         if d.get("ref") in clause.get("descriptor_refs", []) and d.get("population") in POPULATION_TO_TYPE:
             return POPULATION_TO_TYPE[d["population"]]
@@ -115,7 +155,9 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
     text = clause.get("text") or plan.get("query", "")
     target = _target(clause, plan)
     anchors = _anchors(clause, plan, store)
-    areas = store.resolve_areas(text)
+    criterion = _criterion(clause, plan)
+    areas = store.resolve_areas(criterion) if criterion else []
+    areas = areas or store.resolve_areas(text)
     lo, hi = _years(plan)
     operation = clause.get("operation") or plan.get("operation")
     words = _words(text)
@@ -134,7 +176,8 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
     cross = [a for a in cross if not (person_relation and type_of(a) == "person")]
     want_set = target in ("person", "project", "publication", "group") and (
         operation in SET_OPERATIONS or bool(cross) or bool(person_relation)
-        or (bool(areas) and target in ("person", "project")))
+        or (bool(areas) and target in ("person", "project", "group"))
+        or (bool(criterion) and target in ("person", "project")))
 
     if want_set and target:
         ids: list[str] | None = None
@@ -144,8 +187,13 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
         if cross:
             rel_target = "leader" if target == "person" and words & LEADER_WORDS and any(
                 type_of(a) == "group" for a in cross) else target
-            ids = store.follow(cross, rel_target)
-            desc.append(("leaders of " if rel_target == "leader" else "related to ") + ", ".join(store.name(a) for a in cross))
+            if len(cross) > 1 and words & COMMON_WORDS:
+                ids = sorted(set.intersection(*(set(store.follow([a], rel_target)) for a in cross)))
+                desc.append("shared by " + " and ".join(store.name(a) for a in cross))
+            else:
+                ids = store.follow(cross, rel_target)
+                desc.append(("leaders of " if rel_target == "leader" else "related to ")
+                            + ", ".join(store.name(a) for a in cross))
         elif person_relation == "partner":
             people = [a for a in anchors if type_of(a) == "person"]
             ids = sorted(set(store.follow(store.follow(people, "project"), "person")) - set(people))
@@ -163,6 +211,15 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
             ids = sorted((set(rel) - set(people)) & members)
             desc = [f"{'project partners' if person_relation == 'partner' else 'co-authors'} of "
                     + ", ".join(store.name(a) for a in people)] + ([f"in {', '.join(store.name(g) for g in groups)}"] if groups else [])
+        if areas and target == "group":
+            people = set().union(*(store.members(a, "person") for a in areas))
+            counts = store.group_breakdown(sorted(people))
+            ranked = [f"group:{acr.lower()}" for acr in counts]
+            ids = ranked if ids is None else [g for g in ranked if g in set(ids)]
+            desc.append("with researchers in " + " / ".join(store.areas[a]["name"] for a in areas))
+            notes.append("breakdown:" + ", ".join(f"{k} {v}" for k, v in counts.items()))
+            notes.append("areas_automatic")
+            exact = False
         if areas and target in ("person", "project"):
             by_area = set().union(*(store.members(a, target) for a in areas))
             ids = sorted(by_area if ids is None else set(ids) & by_area)
@@ -172,6 +229,17 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
             unlabelled = store.unlabelled(target)
             if unlabelled:
                 notes.append(f"unlabelled:{unlabelled}")
+        if ids is None and target in ("person", "project"):
+            terms = [w for w in _words_ordered(criterion or text) if len(w) > 3 and w not in STOP]
+            if terms:
+                matched = store.match_terms(terms, target)
+                if not matched:
+                    return ClauseResult(mode="open", target=target, queries=[SubQuery(text, None, budget.top_k)],
+                                        exact=False, notes=["criterion_unmatched"])
+                ids = matched
+                desc.append("matching '" + " ".join(terms) + "' in interests, topics or keywords")
+                exact = False
+                notes.append("keyword_match")
         if ids is None:
             ids = store.all_of(target)
             desc.append("all")
@@ -188,10 +256,18 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
 def _render_set(text: str, target: str, ids: list[str], desc: list[str], exact: bool, notes: list[str],
                 store: EntityStore, budget: Budget, anchors: list[str]) -> ClauseResult:
     lines, left_out = store.rows(ids, budget.max_rows, budget.max_fact_tokens)
-    kind = "Exact result" if exact else "Result (research areas classified automatically from profile text)"
+    if exact:
+        kind = "Exact result"
+    elif "keyword_match" in notes:
+        kind = "Partial result (matched by keywords; others may exist)"
+    else:
+        kind = "Result (research areas classified automatically from profile text)"
     head = f"{kind} from the CISUC structured index: {len(ids)} {LABEL[target]} ({'; '.join(desc)})."
     parts = [head]
-    if target in ("person", "project") and ids:
+    override = next((n.split(":", 1)[1] for n in notes if n.startswith("breakdown:")), None)
+    if override:
+        parts.append(f"By research group: {override}.")
+    elif target in ("person", "project") and ids:
         breakdown = store.group_breakdown(ids)
         if breakdown:
             parts.append("By research group: " + ", ".join(f"{k} {v}" for k, v in breakdown.items()) + ".")

@@ -122,6 +122,23 @@ class EntityStore:
                 out.update(v if ":" in str(v) else f"group:{v}" for v in vals)
         return sorted(out)
 
+    def match_terms(self, terms: list[str], population: str) -> list[str]:
+        """Entities whose interests, extracted topics, keywords or title contain the terms (a 5-letter
+        prefix match per term, so PT/EN inflections still match), best matches first; an entity must
+        match at least half of the terms."""
+        stems = sorted({_norm(t)[:5] for t in terms if t})
+        if not stems:
+            return []
+        need = max(1, (len(stems) + 1) // 2)
+        scored = []
+        for i, e in self.index.get(COLLECTION[population], {}).items():
+            words = set(_norm(" ".join([*(e.get("interests") or []), *(e.get("topics") or []),
+                                        *(e.get("keywords") or []), e.get("title") or ""])).split())
+            hits = sum(1 for st in stems if any(w.startswith(st) for w in words))
+            if hits >= need:
+                scored.append((-hits, i))
+        return [i for _, i in sorted(scored)]
+
     def all_of(self, population: str) -> list[str]:
         return sorted(self.index.get(COLLECTION[population], {}))
 

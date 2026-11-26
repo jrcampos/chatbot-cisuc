@@ -161,3 +161,49 @@ def test_project_partners_are_two_hops_without_the_person():
     sp = compile_plan(plan("Com que investigadores trabalhou Bruno Costa em projetos?", ["people"], "lookup",
                            ["person:2"]), STORE, Budget())
     assert sp.clauses[0].ids == ["person:1"]
+
+
+def test_target_is_the_first_population_noun():
+    p = plan("Which research groups do the members of project P10 belong to?", ["people", "projects"], "list",
+             ["project:10"])
+    sp = compile_plan(p, STORE, Budget())
+    assert (sp.clauses[0].target, sp.clauses[0].ids) == ("group", ["group:ac", "group:is"])
+
+
+def test_in_common_is_an_intersection():
+    p = plan("Which projects do Ana Silva and Bruno Costa have in common?", ["projects"], "list", ["person:1", "person:2"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["project:10"]
+    p = plan("Which projects do Ana Silva and Bruno Costa work on?", ["projects"], "list", ["person:1", "person:2"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["project:10", "project:11"]
+
+
+def test_groups_ranked_by_researchers_in_an_area():
+    sp = compile_plan(plan("Which group has the most researchers working on AI?", ["groups"]), STORE, Budget())
+    assert sp.clauses[0].target == "group"
+    assert sp.clauses[0].ids == ["group:ac", "group:is"]
+    assert "By research group: AC 1, IS 1." in sp.facts
+
+
+def test_criterion_outside_the_taxonomy_matches_keywords():
+    p = plan("Who works on process mining?", ["people"])
+    p["descriptors"] = [{"ref": "d1", "population": "people", "attribute": "research_area", "value": "process mining"}]
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].ids == ["person:1"] and not sp.clauses[0].exact
+    assert "matched by keywords" in sp.facts
+
+
+def test_unmatched_criterion_falls_back_to_search_not_to_everything():
+    p = plan("Who works on quantum gravity?", ["people"])
+    p["descriptors"] = [{"ref": "d1", "population": "people", "attribute": "research_area", "value": "quantum gravity"}]
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].mode == "open" and sp.clauses[0].ids == []
+
+
+def test_published_with_is_coauthorship():
+    sp = compile_plan(plan("Quem já publicou com Ana Silva?", ["people"], "lookup", ["person:1"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:2"]
+
+
+def test_area_question_about_publications_is_not_everything():
+    sp = compile_plan(plan("Publications about AI by Ana Silva", ["publications"], "lookup", ["person:1"]), STORE, Budget())
+    assert set(sp.clauses[0].ids) <= {"publication:100", "publication:101"}

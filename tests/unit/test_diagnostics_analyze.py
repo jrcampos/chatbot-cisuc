@@ -17,6 +17,7 @@ if str(DIAGNOSTICS_DIR) not in sys.path:
 import analyze_traces
 import collect_traces
 import gold
+import replay_merge
 
 CORPUS = {
     "people": [
@@ -236,6 +237,59 @@ class TestRelatorio:
         falhas = (tmp_path / "failures.csv").read_text(encoding="utf-8")
         assert "SRS: Semantic Reuse System" in falhas and "Bruno Costa" in falhas
         assert (tmp_path / "scores.csv").exists() and (tmp_path / "stage_metrics.csv").exists()
+
+
+def registo_duas_consultas():
+    """Question list q1 q2 q3 h; keyword A: a1 a2 h; keyword B: b1 b2 b3. Ana is q1 (named in the question), the
+    project SRS is h (second hop): the real merge keeps nine chunks, but with only 4 slots it drops h."""
+    def entradas(ids, entidades=None):
+        entidades = entidades or {}
+        rrf = [{**chunk(i, entidades.get(i, "Other Person")), "rank": n, "rrf": 1 / n, "rank_bm25": n, "rank_vetorial": None}
+               for n, i in enumerate(ids, 1)]
+        ce = [{"id": i, "rank_ce": n, "score_ce": 10.0 - n} for n, i in enumerate(ids, 1)]
+        return {"top_k": 15, "pool": ids, "rrf": rrf, "rerank": ce, "final": ids,
+                "bm25": {"erro": None, "docs": []}, "vetorial": {"erro": None, "docs": []}}
+    nomes_ent = {"q1": "Ana Silva", "h": "SRS: Semantic Reuse System"}
+    listas = [["q1", "q2", "q3", "h"], ["a1", "a2", "h"], ["b1", "b2", "b3"]]
+    ordem = ["q1", "a1", "q2", "b1", "q3", "a2", "h", "b2", "b3"]  # worked out by hand from the orchestrator's rule
+    diag = {"consultas": [{"indice": i, "query": "q", "origem": "x", "trace": entradas(ids, nomes_ent)} for i, ids in enumerate(listas)],
+            "intercalacao": {"ordem": [{**chunk(i, nomes_ent.get(i, "Other Person")), "pos": p, "origem": []} for p, i in enumerate(ordem, 1)], "perdidos": []},
+            "alvos": ["A", "B"], "resposta": None}
+    return {"idx": 1, "grupo": "pessoa_projeto", "question": "Which project links Ana Silva to a knowledge reuse platform?",
+            "ground_truth": 'It is "SRS: Semantic Reuse System".', "diagnostico": diag}
+
+
+class TestReplay:
+    def test_current_rule_reproduces_the_recorded_final_list(self):
+        assert replay_merge.fidelidade({1: registo_duas_consultas()}) == (1, 1)
+
+    def test_with_few_slots_the_current_rule_drops_the_hop_chunk_and_a_cross_query_fusion_keeps_it(self, entidades):
+        rec = registo_duas_consultas()
+        golds = gold.ouro({"question": rec["question"], "ground_truth": rec["ground_truth"]}, entidades)
+        por_chave = {(e.tipo, e.nome): e for e in entidades}
+
+        def achadas(regra, k):
+            r = replay_merge.avaliar(rec, golds, por_chave, regra, k)
+            return {g["nome"]: a for g, a in zip(golds, r["achadas"])}
+
+        assert achadas("atual", 4) == {"Ana Silva": True, "SRS: Semantic Reuse System": False}
+        # h is returned by two queries (question rank 4, keyword A rank 3): the fusion adds both contributions
+        assert achadas("rrf_meia", 4) == {"Ana Silva": True, "SRS: Semantic Reuse System": True}
+        assert achadas("atual", 15) == {"Ana Silva": True, "SRS: Semantic Reuse System": True}
+
+    def test_only_question_and_only_keywords_rules(self):
+        listas = [["q1", "q2"], ["a1", "a2"], ["b1"]]
+        assert replay_merge.so_pergunta(listas, {}, 1) == ["q1"]
+        assert replay_merge.so_alvos(listas, {}, 3) == ["a1", "b1", "a2"]
+
+    def test_main_writes_the_replay_report(self, tmp_path, corpus_path, monkeypatch):
+        (tmp_path / "traces.jsonl").write_text(json.dumps(registo_duas_consultas()) + "\n", encoding="utf-8")
+        monkeypatch.setenv("DIAG_OUT_DIR", str(tmp_path))
+        monkeypatch.setenv("DIAG_CORPUS_FILE", str(corpus_path))
+        assert replay_merge.main() == 0
+        texto = (tmp_path / "replay_merge.md").read_text(encoding="utf-8")
+        assert "1/1" in texto and "rrf_meia" in texto and "Tecto" in texto
+        assert (tmp_path / "replay_merge.csv").exists()
 
 
 class TestRecolha:

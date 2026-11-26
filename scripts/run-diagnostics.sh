@@ -61,7 +61,8 @@ eval "$(load_env; echo "OUT='$DIAG_OUT_DIR' PORT='$ORCHESTRATOR_HOST_PORT' GENER
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
-analyze() { ( load_env; export DIAG_OUT_DIR="$OUT"; PYTHONUNBUFFERED=1 python3 tests/diagnostics/analyze_traces.py ); }
+analyze() { ( load_env; export DIAG_OUT_DIR="$OUT"; PYTHONUNBUFFERED=1 python3 tests/diagnostics/analyze_traces.py \
+  && PYTHONUNBUFFERED=1 python3 tests/diagnostics/replay_merge.py ); }
 
 if [[ "${DIAG_ONLY_REPORT:-false}" == "true" ]]; then
   analyze

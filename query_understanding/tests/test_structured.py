@@ -1,0 +1,222 @@
+"""Entity store operations and plan compilation into structured operations."""
+from __future__ import annotations
+
+from query_understanding.entity_store import EntityStore, estimate_tokens
+from query_understanding.structured import Budget, compile_plan
+
+TAXONOMY = {"areas": {
+    "ai": {"name": "artificial intelligence", "aliases": ["ai", "inteligencia artificial"]},
+    "machine_learning": {"name": "machine learning", "aliases": ["ml"], "parent": "ai"},
+    "networks_iot": {"name": "communication networks and iot", "aliases": ["iot", "redes"]},
+}}
+
+
+def person(i, name, groups, areas=(), projects=(), pubs=(), coauthors=(), interests=()):
+    return {"id": f"person:{i}", "name": name, "groups": list(groups), "areas": list(areas), "projects": list(projects),
+            "publications": list(pubs), "coauthors": list(coauthors), "interests": list(interests)}
+
+
+INDEX = {
+    "version": 1,
+    "people": {p["id"]: p for p in [
+        person(1, "Ana Silva", ["is"], ["machine_learning"], ["project:10"], ["publication:100", "publication:101"],
+               ["person:2"], ["Digital transformation", "Process mining"]),
+        person(2, "Bruno Costa", ["ac"], ["ai"], ["project:10", "project:11"], ["publication:100"], ["person:1"]),
+        person(3, "Carla Dias", ["ac"], ["networks_iot"], [], [], [], ["IoT security"]),
+    ]},
+    "projects": {
+        "project:10": {"id": "project:10", "title": "P10", "start": "2019-01-01", "end": "2021-12-31",
+                       "members": ["person:1", "person:2"], "groups": ["ac", "is"], "areas": ["ai"], "funder": "FCT"},
+        "project:11": {"id": "project:11", "title": "P11", "start": "2023-01-01", "end": None,
+                       "members": ["person:2"], "groups": ["ac"], "areas": ["networks_iot"]},
+    },
+    "groups": {
+        "group:is": {"id": "group:is", "acronym": "IS", "name": "Information Systems", "members": ["person:1"],
+                     "leaders": ["person:1"], "projects": ["project:10"]},
+        "group:ac": {"id": "group:ac", "acronym": "AC", "name": "Adaptive Computation",
+                     "members": ["person:2", "person:3"], "leaders": [], "projects": ["project:10", "project:11"]},
+    },
+    "publications": {
+        "publication:100": {"id": "publication:100", "title": "T100", "year": 2020, "cisuc_authors": ["person:1", "person:2"]},
+        "publication:101": {"id": "publication:101", "title": "T101", "year": 2015, "cisuc_authors": ["person:1"]},
+    },
+    "news": [],
+}
+STORE = EntityStore(INDEX, TAXONOMY)
+
+
+def plan(text, topics, operation="lookup", entities=(), constraints=None, intent="fact_lookup"):
+    ents = [{"ref": f"e{i}", "id": e, "type": e.split(":")[0], "name": e, "ambiguous": False}
+            for i, e in enumerate(entities, 1)]
+    return {"query": text, "intent": intent, "operation": operation, "topics": list(topics), "entities": ents,
+            "constraints": constraints or {}, "descriptors": [],
+            "clauses": [{"id": "c1", "text": text, "operation": operation, "topics": list(topics),
+                         "entity_refs": [e["ref"] for e in ents], "descriptor_refs": []}]}
+
+
+def test_area_resolution_and_hierarchy():
+    assert STORE.resolve_areas("Who works on Inteligência Artificial?") == ["ai"]
+    assert STORE.resolve_areas("projects about IoT and ML") == ["networks_iot", "machine_learning"]
+    assert STORE.resolve_areas("details about the dbench project") == []          # no partial words
+    assert STORE.members("ai", "person") == ["person:1", "person:2"]                # ml is a child of ai
+    assert STORE.members("machine_learning", "person") == ["person:1"]
+
+
+def test_relations_and_year_filter():
+    assert STORE.follow(["group:ac"], "person") == ["person:2", "person:3"]
+    assert STORE.follow(["person:1"], "group") == ["group:is"]
+    assert STORE.follow(["group:is"], "leader") == ["person:1"]
+    assert STORE.filter_years(["project:10", "project:11"], 2022, None) == ["project:11"]
+    assert STORE.filter_years(["publication:100", "publication:101"], 2018, 2020) == ["publication:100"]
+
+
+def test_rows_respect_both_limits():
+    ids = ["person:1", "person:2", "person:3"]
+    lines, left = STORE.rows(ids, max_rows=2, max_tokens=10_000)
+    assert len(lines) == 2 and left == 1
+    lines, left = STORE.rows(ids, max_rows=30, max_tokens=estimate_tokens(STORE.row("person:1")) + 1)
+    assert len(lines) == 1 and left == 2
+
+
+def test_who_works_on_area_is_a_set_with_counts_and_bounded_evidence():
+    sp = compile_plan(plan("Who works on AI?", ["people"]), STORE, Budget(evidence_entities=1))
+    c = sp.clauses[0]
+    assert (c.mode, c.target, c.ids, c.exact) == ("set", "person", ["person:1", "person:2"], False)
+    assert "2 researchers" in sp.facts and "By research group: AC 1, IS 1." in sp.facts
+    assert "1 researchers have no area classification" not in sp.facts
+    assert sp.queries[0].where == {"entity_id": ["person:1"]} and sp.queries[0].diversify == "entity_id"
+    assert sp.queries[-1].where is None                                            # unfiltered search always kept
+
+
+def test_relation_from_named_entity():
+    sp = compile_plan(plan("Which projects does the AC group have?", ["projects", "groups"], "list", ["group:ac"]),
+                      STORE, Budget())
+    assert sp.clauses[0].ids == ["project:10", "project:11"] and sp.clauses[0].exact
+
+
+def test_relation_combined_with_area_and_years():
+    p = plan("AI projects of the AC group since 2022", ["projects"], "list", ["group:ac"], {"year_from": 2022})
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == []
+    p = plan("AI projects of the AC group", ["projects"], "list", ["group:ac"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["project:10"]
+
+
+def test_leader_question():
+    sp = compile_plan(plan("Who leads the IS group?", ["people", "groups"], "lookup", ["group:is"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:1"]
+    assert "leaders of Information Systems" in sp.facts
+
+
+def test_publications_of_a_person_get_section_evidence():
+    p = plan("Ana Silva publications since 2018", ["publications"], "list", ["person:1"], {"year_from": 2018})
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].ids == ["publication:100"]
+    assert {"entity_id": ["person:1"], "Section": "Publications"} in [q.where for q in sp.queries]
+
+
+def test_describe_entity_is_entity_mode():
+    sp = compile_plan(plan("Tell me about Bruno Costa", ["people"], "describe", ["person:2"], intent="explanation"),
+                      STORE, Budget())
+    assert sp.clauses[0].mode == "entity"
+    assert sp.queries[0].where == {"entity_id": "person:2"}
+    assert "Bruno Costa" in sp.facts
+
+
+def test_open_question_keeps_only_the_unfiltered_search():
+    sp = compile_plan(plan("What is CISUC?", ["about"]), STORE, Budget())
+    assert sp.clauses[0].mode == "open" and [q.where for q in sp.queries] == [None]
+
+
+def test_calls_for_a_group_use_its_research_profile():
+    p = plan("Which calls fit the IS group?", ["groups", "calls"], "list", ["group:is"])
+    sp = compile_plan(p, STORE, Budget(), calls_enabled=True)
+    assert sp.clauses[0].mode == "entity"
+    assert sp.calls_query == "Digital transformation; Process mining"
+    assert compile_plan(p, STORE, Budget(), calls_enabled=False).calls_query is None
+
+
+def test_budget_caps_large_sets():
+    big = {"version": 1, "groups": {}, "projects": {}, "publications": {}, "news": [],
+           "people": {f"person:{i}": person(i, f"Person {i}", ["ac"], ["ai"], interests=["x" * 200]) for i in range(200)}}
+    sp = compile_plan(plan("Who works on AI?", ["people"], "list"), EntityStore(big, TAXONOMY),
+                      Budget(max_rows=30, max_fact_tokens=600))
+    assert estimate_tokens(sp.facts) < 800
+    assert "200 researchers" in sp.facts and "more not listed here" in sp.facts
+
+
+def test_coauthors_of_a_person_even_when_phrased_as_lookup():
+    sp = compile_plan(plan("Who has co-authored papers with Ana Silva?", ["people"], "lookup", ["person:1"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:2"]
+    assert "co-authors of Ana Silva" in sp.facts
+
+
+def test_coauthors_restricted_to_a_group():
+    p = plan("Which AC researchers co-authored with Ana Silva?", ["people"], "list", ["group:ac", "person:1"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["person:2"]
+    p = plan("Which IS researchers co-authored with Ana Silva?", ["people"], "list", ["group:is", "person:1"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == []
+
+
+def test_project_partners_are_two_hops_without_the_person():
+    sp = compile_plan(plan("Com que investigadores trabalhou Bruno Costa em projetos?", ["people"], "lookup",
+                           ["person:2"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:1"]
+
+
+def test_target_is_the_first_population_noun():
+    p = plan("Which research groups do the members of project P10 belong to?", ["people", "projects"], "list",
+             ["project:10"])
+    sp = compile_plan(p, STORE, Budget())
+    assert (sp.clauses[0].target, sp.clauses[0].ids) == ("group", ["group:ac", "group:is"])
+
+
+def test_in_common_is_an_intersection():
+    p = plan("Which projects do Ana Silva and Bruno Costa have in common?", ["projects"], "list", ["person:1", "person:2"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["project:10"]
+    p = plan("Which projects do Ana Silva and Bruno Costa work on?", ["projects"], "list", ["person:1", "person:2"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].ids == ["project:10", "project:11"]
+
+
+def test_groups_ranked_by_researchers_in_an_area():
+    sp = compile_plan(plan("Which group has the most researchers working on AI?", ["groups"]), STORE, Budget())
+    assert sp.clauses[0].target == "group"
+    assert sp.clauses[0].ids == ["group:ac", "group:is"]
+    assert "By research group: AC 1, IS 1." in sp.facts
+
+
+def test_criterion_outside_the_taxonomy_matches_keywords():
+    p = plan("Who works on process mining?", ["people"])
+    p["descriptors"] = [{"ref": "d1", "population": "people", "attribute": "research_area", "value": "process mining"}]
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].ids == ["person:1"] and not sp.clauses[0].exact
+    assert "matched by keywords" in sp.facts
+
+
+def test_unmatched_criterion_falls_back_to_search_not_to_everything():
+    p = plan("Who works on quantum gravity?", ["people"])
+    p["descriptors"] = [{"ref": "d1", "population": "people", "attribute": "research_area", "value": "quantum gravity"}]
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].mode == "open" and sp.clauses[0].ids == []
+
+
+def test_published_with_is_coauthorship():
+    sp = compile_plan(plan("Quem já publicou com Ana Silva?", ["people"], "lookup", ["person:1"]), STORE, Budget())
+    assert sp.clauses[0].ids == ["person:2"]
+
+
+def test_area_question_about_publications_is_not_everything():
+    sp = compile_plan(plan("Publications about AI by Ana Silva", ["publications"], "lookup", ["person:1"]), STORE, Budget())
+    assert set(sp.clauses[0].ids) <= {"publication:100", "publication:101"}
+
+
+def test_named_person_with_a_group_is_about_the_person():
+    p = plan("What research areas are associated with Ana Silva in the IS group?", ["groups", "people"], "lookup",
+             ["person:1", "group:is"])
+    sp = compile_plan(p, STORE, Budget())
+    assert sp.clauses[0].mode == "entity"
+    assert {"entity_id": "person:1"} in [q.where for q in sp.queries]
+
+
+def test_named_person_with_explicit_list_still_follows():
+    p = plan("Which projects of the IS group does Ana Silva work on?", ["projects"], "list", ["person:1", "group:is"])
+    assert compile_plan(p, STORE, Budget()).clauses[0].mode == "set"

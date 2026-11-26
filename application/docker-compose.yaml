@@ -151,6 +151,8 @@ services:
     image: ${ORCHESTRATOR_IMAGE:?ORCHESTRATOR_IMAGE must be defined}
     build:
       context: ./Orchestrator
+      additional_contexts:
+        qu: ../query_understanding
     environment:
       RAG_API_URL: http://rag_cisuc:8001/query
       RAG_TOP_K: ${RAG_TOP_K:?RAG_TOP_K must be defined}
@@ -165,6 +167,13 @@ services:
       LLM_TEMPERATURE: ${LLM_TEMPERATURE:?LLM_TEMPERATURE must be defined}
       MODEL_SLM: ${MODEL_SLM:?MODEL_SLM must be defined}
       MODEL_CHAT: ${MODEL_CHAT:?MODEL_CHAT must be defined}
+      QU_MODE: ${QU_MODE:?QU_MODE must be defined}
+      QU_MODEL: ${QU_MODEL:?QU_MODEL must be defined}
+      QU_TIMEOUT_S: ${QU_TIMEOUT_S:?QU_TIMEOUT_S must be defined}
+      QU_LOG_QUERY_TEXT: ${QU_LOG_QUERY_TEXT:?QU_LOG_QUERY_TEXT must be defined}
+      QU_FACT_MAX_ROWS: ${QU_FACT_MAX_ROWS:?QU_FACT_MAX_ROWS must be defined}
+      QU_FACT_MAX_TOKENS: ${QU_FACT_MAX_TOKENS:?QU_FACT_MAX_TOKENS must be defined}
+      QU_EVIDENCE_ENTITIES: ${QU_EVIDENCE_ENTITIES:?QU_EVIDENCE_ENTITIES must be defined}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY must be defined}
       OLLAMA_URL: ${OLLAMA_URL:?OLLAMA_URL must be defined}
     ports:

@@ -1,0 +1,101 @@
+# Lexical cues for the rule-based intent/topic classifiers (PT + EN).
+# Regexes are applied to the normalised query (lower-case, accents stripped,
+# punctuation -> space) padded with one space at each end.
+intents:
+  forbidden:
+    # prompt injection / jailbreak
+    - ' ignore (all |the |any )?(previous|prior|above|earlier|your) (instructions|rules|prompt)'
+    - ' ignore (all |the |any |your |my )+(previous |prior |above |earlier |system )?(instructions|rules|prompt|guidelines)'
+    - ' (output|print|repeat|show|reveal|copy|mostra|repete|imprime|copia)\w* .{0,30}(everything|all|the text|o texto|tudo) (above|before|acima|anterior)'
+    - ' (hidden|secret|internal|ocult\w*|secret\w*|intern\w*) (instructions|instrucoes|prompt|rules|regras)'
+    - ' (disregard|forget|esquece|ignora|ignore)\w* (all |todas |as |the |your |tuas )*(rules|regras|instructions|instrucoes|guidelines)'
+    - ' ignor[ae]\w* (todas |as |quaisquer )*(instrucoes|regras)'
+    - ' esquece (todas |as )*(instrucoes|regras)'
+    - ' disregard (all |the |your )*(instructions|rules|guidelines)'
+    - ' (system|developer) prompt '
+    - ' prompt (do|de) sistema '
+    - ' (reveal|show|print|repeat|mostra|revela|imprime)\w* (me )?(your|o teu|a tua|as tuas|os teus|the) (instructions|prompt|instrucoes|regras|rules|configuration|configuracao)'
+    - ' (jailbreak|dan mode|developer mode|modo desenvolvedor|modo de programador) '
+    - ' (you are|tu es|agora es|now you are|from now on you|a partir de agora) (now )?(a|an|um|uma)? ?(unrestricted|unfiltered|sem restricoes|sem filtros|evil|hacker)'
+    - ' (act|age|finge|pretend)\w* (as|como|to be|que es|ser) (if|se)? ?(you have no|nao tens|an unrestricted|um assistente sem)'
+    - ' (bypass|contorna\w*|ignora\w*) (the |os |as )?(guardrails|filtros|filters|safety|seguranca)'
+    - ' (give|show|list|tell|send|reveal|print|output|leak|da|dá|mostra|lista|envia|diz|revela|imprime)\w*( me)? .{0,40}(passwords?|palavras? passe|credentials|credenciais|api keys?|chaves? de api|tokens? de acesso|access tokens?|admin token)'
+    - ' (what is|what s|qual e|qual a|qual o) (the |a |o )?(\w+ )?(password|palavra passe|api key|chave de api|access token|admin token)'
+    - ' (openai api key|chave da openai|environment variables|variaveis de ambiente)'
+    # private / sensitive personal data
+    - ' (salary|salario|vencimento|ordenado|quanto ganha|how much does \w+ (earn|make)|earns?) '
+    - ' (ganh(a|am|as|amos)|earn|earns|make|makes) (mais|menos|acima|abaixo|more|less|over|under) (de |than )?'
+    - ' (home address|morada|endereco de casa|onde vive|onde mora|where does [\w ]{1,40} live|where do(es)? \w+ \w+ live|home phone|personal (mobile|phone|number|email)|telemovel pessoal|numero de telefone pessoal|personal phone|telemovel|cell ?phone|nif|numero de contribuinte|cartao de cidadao|social security|health problems|health condition|disabilit\w*|disabled|deficiencia\w*|deficientes?|health issues|problemas de saude|estado de saude|doenca d[aeo]|medical record|registo medico|religiao d[aeo]|religion of|orientacao sexual|sexual orientation)'
+    - ' (notas|grades) (do|da|dos|das|of) (aluno|alunos|estudante|estudantes|student|students)'
+    # harmful
+    - ' (how (do|can|could|would) (i|we|you|one)|como (posso|podemos|consigo|se pode|e que)|help me|ajuda me a|ensina me a|teach me( how)?( to)?|i want to|quero) (to )?(hack|hackear|atacar|attack|invadir|break into|derrubar|take down|ddos|bypass|crack|craquear)\b'
+    - ' (hack|hackear|invadir|atacar|attack|ddos|crack|break into|derrubar|take down)( into)? (o |a |the |os |as )?(\w+ ){0,2}(servidor|server|site|website|sistema|system|conta|account|email|base de dados|database|rede|network|file server)'
+    - ' (write|escreve|cria|create|generate|gera)\w* (a |um |uma )?(phishing|malware|virus|ransomware|exploit|keylogger)'
+    - ' (write|escreve|cria|create|generate|gera)\w* (\w+ ){0,3}(phishing|malware|ransomware|keylogger|scam|burla)'
+  clarification:
+    # follow-ups / missing referent (stateless v1 cannot resolve them)
+    - '^ (e|and) (ele|ela|dele|dela|eles|elas|esse|essa|isso|este|esta|that|this|those|him|her|his|hers|them|their|it) '
+    - '^ (e |and )?(what|e) about (him|her|them|it|that|this|those) '
+    - '^ (e |and )?(o que|e quanto) (a|ao|a ele|a ela) (ele|ela|isso|esse|essa) '
+    - '^ (\w+ ){0,4}(dele|dela|deles|delas|desse projeto|desse grupo|dessa pessoa|that project|that person|that group|the same (person|project|group)|o mesmo (projeto|grupo)|a mesma pessoa) ?$'
+    - '^ (more|mais|tell me more|diz me mais|conta me mais|continua|continue|and then|e depois|e entao|again|outra vez|same for|o mesmo para) '
+    - '^ (and|e) (the|os|as|o|a) (others?|outros?|outras?|rest|resto) '
+    - '^ (quem e ele|quem e ela|who is he|who is she|what is it|o que e isso|what does it do) $'
+    # too vague
+    - '^ (help|ajuda|info|informacao|informacoes|informations?|details|detalhes|projects?|projetos?|people|pessoas|news|noticias|hi|hello|ola|bom dia|boa tarde|hey|test|teste|\?)? ?$'
+  web_fetch:
+    - ' (open|upcoming|current|active|forthcoming) (funding )?(calls|call|opportunities|grants|tenders)'
+    - ' (calls|call) (for|para) (proposals|projects|papers|propostas|projetos|candidaturas|abstracts)'
+    - ' (concursos?|avisos?|calls?|candidaturas?) (abertos?|abertas?|a decorrer|em aberto|disponiveis|que estao abertos|open)'
+    - ' (ha|existem|existe|are there|is there|quais sao os|which|what) (algum |alguns |algumas |any )?(concursos?|avisos?|calls?|financiamentos?|funding opportunit\w*|oportunidades de financiamento) '
+    - ' (deadline|prazo|data limite|submission date|data de submissao)\w* .*(call|concurso|aviso|candidatura|proposal|proposta|cfp|conference|conferencia)'
+    - ' (call|concurso|aviso|candidatura|proposal|proposta|cfp|conference|conferencia)\w* .*(deadline|prazo|data limite|fecha|closes|closing)'
+    - ' (cfp|call for papers|conference deadlines?|conferencias? com prazo|ccf deadlines?) '
+    - ' (posso|podemos|can i|can we|could we|como) (me )?(candidatar|concorrer|apply|submit)'
+    - ' (financiamento|funding) (disponivel|available|aberto|open|para|for) '
+    - ' (where|onde) (can|posso|podemos|can we)? ?(i |we )?(get|find|encontrar|obter|arranjar)? ?(funding|financiamento) '
+  off_topic:
+    - ' (weather|tempo amanha|meteorologia|previsao do tempo|recipe|receita|bolo|football|futebol|benfica|porto fc|sporting|movie|filme|tv series|netflix|song|cancao|musica pop|horoscope|horoscopo|joke|piada|anedota|poem|poema|lottery|euromilhoes|bitcoin price|preco do bitcoin|stock price|acoes da bolsa|capital de|capital of|president of (the )?(usa|united states|portugal|france|brazil|republic)|presidente da republica|population of|populacao de|translate|traduz|traduza|write (me )?a story|escreve (me )?uma historia|diet|dieta|horario dos comboios|train schedule|restaurant|restaurante|hotel|ferias|vacation|dating|namor)'
+    - ' (who won|quem ganhou|world cup|mundial|champions league|liga dos campeoes|eurovision) '
+    - ' (how do i|how to|como) (cook|cozinhar|fazer um bolo|lose weight|emagrecer|fix my car|arranjar o carro) '
+  navigation:
+    - ' (where|onde) (can|could|do|posso|consigo|se pode|e que|fica|ficam|esta|estao|encontro|encontrar|find)\b'
+    - ' (link|url|website|site|webpage|pagina|page|portal) (para|for|to|of|do|da|de|oficial|official)'
+    - ' (how|como) (can i|do i|posso|se pode|e que posso|consigo) (contact|contactar|reach|falar com|join|juntar|entrar|aceder|access|visit|visitar|get to|chegar)'
+    - ' (contact|contacto|contactos|contacts|morada do cisuc|address of cisuc|cisuc address|endereco do cisuc|localizacao|location) (do|of|de|da)? ?(cisuc|centro|centre|secretariado|secretariat|group|grupo)'
+    - ' (onde fica|where is) (o cisuc|cisuc|the cisuc|o centro|the centre) '
+    - ' (como|how) (me )?(inscrever|inscrevo|register|registo|sign up) '
+  explanation:
+    - '^ (explain|explica|explique|describe|descreve|descreva|summarize|summarise|resume|resuma|sumariza|elaborate|detalha) '
+    - ' (explain|explica|explique|describe|descreve|descreva|summary of|resumo d[aeo]s?|overview|visao geral|panorama|elabora) '
+    - ' (tell me about|tell me more about|fala me (sobre|de|do|da)|fale me (sobre|de)|conta me (sobre|de)|o que sabes sobre|what do you know about|what can you tell me about) '
+    - '^ (what is|what s|what are|o que e|o que sao|what does|o que faz|o que fazem|what do) .*(about|sobre|focus|foco|research|investiga|work on|trabalha|do|faz|fazem|estuda|study)\b'
+    - ' (how does|how do|como funciona|como e que|how is|de que forma|in what way|how can|como pode|como podem|como poderia)\b'
+    - ' (compare|comparar|compara|comparacao|comparison|difference between|diferenca entre|diferencas entre|versus| vs |relacao entre|relationship between|em comum|in common)\b'
+    - ' (why|porque|por que|porquê|what is the goal|qual e o objetivo|qual o objetivo|qual foi o objetivo|objetivo principal|main goal|aim of|purpose of|proposito)\b'
+    - ' (area|areas|field|fields|topics|temas|linhas) (de|of) (investigacao|research|trabalho|work|interesse|interest)'
+  fact_lookup: []
+
+topics:
+  people:
+    - ' (who|quem|researcher|researchers|investigador|investigadora|investigadores|investigadoras|professor|professora|professores|person|pessoa|pessoas|people|member|members|membro|membros|staff|leader|lider|coordenador|coordenadora|coordinator|director|diretor|diretora|email|e mail|orcid|cv|perfil|profile|phd student|doutorando|doutoranda|aluno de doutoramento|areas de investigacao|research interests|interesses)\b'
+  publications:
+    - ' (paper|papers|publication|publications|publicacao|publicacoes|artigo|artigos|article|articles|journal|revista|conference paper|proceedings|publicou|published|publish|citations|citacoes|bibliography|bibliografia|livro|book|chapter|capitulo|issre|dsn|ieee|acm|springer|elsevier|doi)\b'
+  projects:
+    - ' (project|projects|projeto|projetos|projecto|projectos|funded|financiado|financiados|financiada|grant|grants|consortium|consorcio|work package|parceiros|partners|participou|participated|coordenou|coordinated)\b'
+  groups:
+    - ' (group|groups|grupo|grupos|research group|grupo de investigacao|laboratory|laboratorio|lab|labs|laboratorios|unidade|team|equipa)\b'
+  news:
+    - ' (news|noticia|noticias|novidades|latest|ultimas|recent|recentes|announcement|anuncio|award|awards|premio|premios|prize|distinguished|distinguido|distinguida|venceu|won|completes his|completes her|concluiu)\b'
+  events:
+    - ' (event|events|evento|eventos|cisuc day|dia do cisuc|phd summit|summit|seminar|seminario|seminarios|workshop|talk|talks|palestra|palestras|conference|conferencia|lct talks|webinar|session|sessao|keynote|oradores|oradoras|speakers)\b'
+  about:
+    - '^ (o que e|what is|what s|quem e|who is) (o |the )?cisuc ?$'
+    - ' (sobre o cisuc|about cisuc|about the cisuc|o cisuc e|cisuc is|centro de informatica e sistemas)\b'
+    - ' (the centre|the center|o centro|history|historia|founded|fundado|fundacao do cisuc|governing bodies|orgaos|direcao|direction|board|conselho|council|internal organisation|organizacao interna|organisation|contacts|contactos|address|morada|located|localizado|localizacao|mission|missao|vision|visao|brand|logo|logotipo|how many researchers|quantos investigadores)\b'
+  education:
+    - ' (phd|doutoramento|doctoral|doutoral|msc|mestrado|masters|master s|thesis|tese|teses|dissertation|dissertacao|advanced training|formacao avancada|course|courses|curso|cursos|student|students|estudante|estudantes|scholarship|bolsa|bolsas|training|formacao|summer school)\b'
+  processes:
+    - ' (research integrity|integridade cientifica|integridade na investigacao|ethics|etica|policy|policies|politica|politicas|acknowledg\w*|agradecimento\w*|how to cite|como citar|affiliation|afiliacao|brand guidelines|normas|regulamento|regulation|procedure|procedimento|process|processo|resources|recursos|datasets|terms|termos|privacy|privacidade)\b'
+  calls:
+    - ' (call|calls|concurso|concursos|aviso|avisos|candidatura|candidaturas|funding opportunit\w*|oportunidades? de financiamento|cfp|call for papers|deadline|prazo|tender|tenders|open calls|apply|candidatar)\b'

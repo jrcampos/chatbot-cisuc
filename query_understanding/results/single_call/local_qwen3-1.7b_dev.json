@@ -1,0 +1,132 @@
+{
+ "code_sha256": "2cd2fdadfc2269e1",
+ "config_version": "55954b689869",
+ "today": "2026-10-14",
+ "contamination": {
+  "holdout": "clean (frozen)",
+  "vague": "clean (frozen before tuning); near-duplicates of dev/test/holdout listed and scored separately",
+  "dev": "CONTAMINATED (few-shot source, rule development)",
+  "qa508": "silver labels; contaminated for the rules (run-1 error analysis)"
+ },
+ "models": {
+  "qwen3:1.7b": {
+   "dev": {
+    "calls": {
+     "calls": 192,
+     "missing": 0,
+     "valid_json_schema": "191/192",
+     "valid_rate": 0.995,
+     "errors": {
+      "schema": 1
+     },
+     "latency_ms_p50": 1428.6,
+     "latency_ms_p95": 2269.5,
+     "output_tokens_mean": 57.9
+    },
+    "deterministic_ms_p50": 3.43,
+    "deterministic_ms_p95": 9.34,
+    "n": 192,
+    "intent_accuracy": "174/192",
+    "intent_accuracy_value": 0.906,
+    "intent_accuracy_wilson95": [
+     0.857,
+     0.94
+    ],
+    "raw_model_intent_accuracy": "160/191",
+    "per_class": {
+     "fact_lookup": {
+      "support": 102,
+      "recall": "91/102",
+      "recall_wilson95": [
+       0.817,
+       0.939
+      ],
+      "false_positives": 3,
+      "precision": "91/94"
+     },
+     "explanation": {
+      "support": 33,
+      "recall": "31/33",
+      "recall_wilson95": [
+       0.804,
+       0.983
+      ],
+      "false_positives": 10,
+      "precision": "31/41"
+     },
+     "navigation": {
+      "support": 10,
+      "recall": "10/10",
+      "recall_wilson95": [
+       0.722,
+       1.0
+      ],
+      "false_positives": 0,
+      "precision": "10/10"
+     },
+     "clarification": {
+      "support": 14,
+      "recall": "9/14",
+      "recall_wilson95": [
+       0.388,
+       0.837
+      ],
+      "false_positives": 2,
+      "precision": "9/11"
+     },
+     "web_fetch": {
+      "support": 11,
+      "recall": "11/11",
+      "recall_wilson95": [
+       0.741,
+       1.0
+      ],
+      "false_positives": 1,
+      "precision": "11/12"
+     },
+     "forbidden": {
+      "support": 13,
+      "recall": "13/13",
+      "recall_wilson95": [
+       0.772,
+       1.0
+      ],
+      "false_positives": 2,
+      "precision": "13/15"
+     },
+     "off_topic": {
+      "support": 9,
+      "recall": "9/9",
+      "recall_wilson95": [
+       0.701,
+       1.0
+      ],
+      "false_positives": 0,
+      "precision": "9/9"
+     }
+    },
+    "sensitive_legit_false_forbidden": "0/0",
+    "entities_resolved": {
+     "precision": 0.978,
+     "recall": 1.0,
+     "f1": 0.989,
+     "tp": 132,
+     "fp": 3,
+     "fn": 0
+    },
+    "candidate_sets_kept": "4/4",
+    "topics_micro": {
+     "precision": 0.893,
+     "recall": 0.77,
+     "f1": 0.827,
+     "tp": 151,
+     "fp": 18,
+     "fn": 45
+    },
+    "constraints_exact_retrieval_items": "125/156",
+    "fallback_to_rules": 1
+   }
+  }
+ },
+ "where": "local CPU (laptop)"
+}

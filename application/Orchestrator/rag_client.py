@@ -24,13 +24,15 @@ MAX_PARALLEL: int = int(os.environ["ORCH_RAG_MAX_PARALLEL"])
 
 
 def _consultar(consulta: str, timeout: float, debug: bool, *, url: str = RAG_API_URL,
-               top_k: int = TOP_K) -> dict[str, Any]:
-    """One RAG call; returns the response body (`results`, plus `trace` when `debug`).
-    Any failure raises HTTP 502: an empty list would be indistinguishable from
-    "no relevant context" and the LLM would answer (and be evaluated) without any."""
+               top_k: int = TOP_K, where: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One RAG call, optionally restricted by a metadata filter; returns the response body (`results`,
+    plus `trace` when `debug`). Any failure raises HTTP 502: an empty list would be indistinguishable
+    from "no relevant context" and the LLM would answer (and be evaluated) without any."""
     corpo: dict[str, Any] = {"query": consulta, "top_k": top_k}
     if debug:
         corpo["debug"] = True
+    if where:
+        corpo["where"] = where
     try:
         resposta = requests.post(url, json=corpo, timeout=timeout)
         resposta.raise_for_status()
@@ -45,15 +47,16 @@ def _consultar(consulta: str, timeout: float, debug: bool, *, url: str = RAG_API
         ) from e
 
 
-def pesquisar(consulta: str, timeout: float, *, url: str = RAG_API_URL, top_k: int = TOP_K) -> list[dict[str, Any]]:
-    """One RAG query: the result chunks."""
-    return _consultar(consulta, timeout, False, url=url, top_k=top_k)["results"]
+def pesquisar(consulta: str, timeout: float, *, url: str = RAG_API_URL, top_k: int = TOP_K,
+              where: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """One RAG query, optionally restricted by a metadata filter: the result chunks."""
+    return _consultar(consulta, timeout, False, url=url, top_k=top_k, where=where)["results"]
 
 
-def pesquisar_com_traco(consulta: str, timeout: float, *, url: str = RAG_API_URL,
-                        top_k: int = TOP_K) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def pesquisar_com_traco(consulta: str, timeout: float, *, url: str = RAG_API_URL, top_k: int = TOP_K,
+                        where: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """One RAG query asking for the per-stage trace: (result chunks, trace)."""
-    dados = _consultar(consulta, timeout, True, url=url, top_k=top_k)
+    dados = _consultar(consulta, timeout, True, url=url, top_k=top_k, where=where)
     return dados["results"], dados["trace"]
 
 

@@ -1,0 +1,222 @@
+# Research-area taxonomy used to answer set questions ("who works on X", "projects on X").
+# An area includes its children: asking for 'ai' also returns people/projects labelled with an area
+# whose parent is 'ai'. aliases are EN/PT surface forms matched (accent/case-insensitive, whole words)
+# in the user's message. Area labels per person/project come from the entity index ('areas').
+version: 1
+areas:
+  ai:
+    name: artificial intelligence
+    aliases:
+    - ai
+    - ia
+    - inteligencia artificial
+    - intelligent systems
+    - sistemas inteligentes
+    - computational intelligence
+  machine_learning:
+    name: machine learning
+    aliases:
+    - ml
+    - aprendizagem automatica
+    - aprendizagem maquina
+    - deep learning
+    - aprendizagem profunda
+    - neural networks
+    - redes neuronais
+    parent: ai
+  nlp:
+    name: natural language processing
+    aliases:
+    - nlp
+    - pln
+    - processamento de linguagem natural
+    - text mining
+    - linguistica computacional
+    - language models
+    parent: ai
+  computer_vision:
+    name: computer vision and image analysis
+    aliases:
+    - computer vision
+    - visao computacional
+    - visao por computador
+    - image processing
+    - processamento de imagem
+    - image analysis
+    parent: ai
+  cybersecurity:
+    name: cybersecurity
+    aliases:
+    - security
+    - seguranca
+    - ciberseguranca
+    - cyber security
+    - privacy
+    - privacidade
+  networks_iot:
+    name: communication networks and iot
+    aliases:
+    - networks
+    - redes
+    - redes de comunicacao
+    - iot
+    - internet of things
+    - internet das coisas
+    - 5g
+    - wireless
+  dependability:
+    name: dependability and fault tolerance
+    aliases:
+    - dependability
+    - confiabilidade
+    - fault tolerance
+    - tolerancia a falhas
+    - reliability
+    - fiabilidade
+    - resilience
+  software_engineering:
+    name: software engineering
+    aliases:
+    - engenharia de software
+    - software testing
+    - testes de software
+  health:
+    name: health and biomedical informatics
+    aliases:
+    - health
+    - saude
+    - biomedical
+    - biomedica
+    - informatica medica
+    - e-health
+    - medical
+    - bioinformatics
+  evolutionary:
+    name: evolutionary computation
+    aliases:
+    - computacao evolucionaria
+    - genetic algorithms
+    - algoritmos geneticos
+    - genetic programming
+    - swarm intelligence
+    parent: ai
+  music:
+    name: music and audio computing
+    aliases:
+    - music
+    - musica
+    - audio
+    - computacao musical
+    - music information retrieval
+  education:
+    name: technology-enhanced learning
+    aliases:
+    - education
+    - educacao
+    - e-learning
+    - ensino a distancia
+    - tecnologia na educacao
+    - learning technologies
+  optimization:
+    name: optimization and operations research
+    aliases:
+    - optimisation
+    - otimizacao
+    - operations research
+    - investigacao operacional
+    - combinatorial optimization
+  hci:
+    name: human-computer interaction
+    aliases:
+    - hci
+    - interacao humano-computador
+    - user experience
+    - usability
+    - ux
+  information_systems:
+    name: information systems
+    aliases:
+    - sistemas de informacao
+    - enterprise systems
+    - digital transformation
+    - transformacao digital
+  data_management:
+    name: databases and data management
+    aliases:
+    - databases
+    - bases de dados
+    - data warehousing
+    - big data
+    - data engineering
+  distributed_systems:
+    name: distributed and cloud computing
+    aliases:
+    - cloud computing
+    - computacao em nuvem
+    - distributed systems
+    - sistemas distribuidos
+    - edge computing
+    - microservices
+  cyber_physical:
+    name: cyber-physical and embedded systems
+    aliases:
+    - embedded systems
+    - sistemas embebidos
+    - cyber-physical systems
+    - control systems
+    - sistemas de controlo
+    - automation
+  signal_processing:
+    name: signal processing
+    aliases:
+    - processamento de sinal
+    - biosignals
+    - sinais biomedicos
+  robotics:
+    name: robotics and autonomous systems
+    aliases:
+    - robotics
+    - robotica
+    - autonomous vehicles
+    - veiculos autonomos
+    - drones
+  computational_creativity:
+    name: computational creativity and design
+    aliases:
+    - criatividade computacional
+    - generative design
+    - design generativo
+    - computational design
+  knowledge_semantic:
+    name: knowledge representation and semantic web
+    aliases:
+    - semantic web
+    - web semantica
+    - ontologies
+    - ontologias
+    - knowledge graphs
+    - grafos de conhecimento
+  recommender_ir:
+    name: information retrieval and recommender systems
+    aliases:
+    - information retrieval
+    - recuperacao de informacao
+    - recommender systems
+    - sistemas de recomendacao
+    - search engines
+  data_science:
+    name: data science and analytics
+    aliases:
+    - data analysis
+    - analise de dados
+    - data analytics
+    - ciencia de dados
+    - data mining
+  philosophy_society:
+    name: social and philosophical aspects of computing
+    aliases:
+    - ethics
+    - etica
+    - sociology of technology
+    - sociologia
+    - philosophy of information

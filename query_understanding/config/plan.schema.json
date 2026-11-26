@@ -1,0 +1,575 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cisuc.local/query-understanding/plan.schema.json",
+  "title": "QueryPlan",
+  "description": "ONE flat plan per user message. Sub-queries are records, never plans: no nesting, no recursion, hard cap on count. Enums must match config/intents.yaml (checked by tests).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "query",
+    "lang",
+    "intent",
+    "entities",
+    "topics",
+    "constraints",
+    "sub_queries",
+    "fallback"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "query": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "lang": {
+      "enum": [
+        "pt",
+        "en"
+      ]
+    },
+    "intent": {
+      "enum": [
+        "fact_lookup",
+        "explanation",
+        "navigation",
+        "clarification",
+        "web_fetch",
+        "forbidden",
+        "off_topic"
+      ]
+    },
+    "intent_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "entities": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "id",
+          "type",
+          "name",
+          "score"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^e[0-9]{1,2}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^(person|group|project|programme):[A-Za-z0-9_.-]{1,64}$"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "group",
+              "project",
+              "programme"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "mention": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "ambiguous": {
+            "type": "boolean"
+          },
+          "weak": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "topics": {
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "people",
+          "publications",
+          "projects",
+          "groups",
+          "news",
+          "events",
+          "about",
+          "education",
+          "processes",
+          "calls"
+        ]
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "year_from": {
+          "type": "integer",
+          "minimum": 1900,
+          "maximum": 2100
+        },
+        "year_to": {
+          "type": "integer",
+          "minimum": 1900,
+          "maximum": 2100
+        },
+        "date_from": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "date_to": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "budget_min_eur": {
+          "type": "number",
+          "minimum": 0
+        },
+        "budget_max_eur": {
+          "type": "number",
+          "minimum": 0
+        },
+        "status": {
+          "enum": [
+            "open",
+            "closed",
+            "ongoing",
+            "finished",
+            "upcoming"
+          ]
+        },
+        "programme": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,32}$"
+          }
+        },
+        "language": {
+          "enum": [
+            "pt",
+            "en"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "sort": {
+          "enum": [
+            "recent",
+            "oldest"
+          ]
+        }
+      }
+    },
+    "sub_queries": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "text",
+          "filters",
+          "entity_refs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^q[0-9]$"
+          },
+          "source": {
+            "enum": [
+              "cisuc.profiles",
+              "cisuc.publications",
+              "cisuc.profile_projects",
+              "cisuc.projects",
+              "cisuc.groups",
+              "cisuc.news",
+              "cisuc.static",
+              "cisuc.all",
+              "external.calls",
+              "external.projects"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "filters": {
+            "type": "object",
+            "maxProperties": 6,
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "entity_refs": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "pattern": "^e[0-9]{1,2}$"
+            }
+          },
+          "clause": {
+            "type": "string",
+            "pattern": "^c[0-9]$"
+          },
+          "diversify": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+          }
+        }
+      }
+    },
+    "fallback": {
+      "type": "boolean"
+    },
+    "clarify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question",
+        "options"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^(person|group|project):[A-Za-z0-9_.-]{1,64}$"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          }
+        },
+        "kind": {
+          "enum": [
+            "entity",
+            "referent",
+            "broad",
+            "generic"
+          ]
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gate": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "source": {
+          "enum": [
+            "planner",
+            "gate",
+            "gate_on_planner_failure",
+            "llm"
+          ]
+        }
+      }
+    },
+    "unapplied_constraints": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "notes": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "operation": {
+      "enum": [
+        "lookup",
+        "list",
+        "count",
+        "compare",
+        "describe"
+      ]
+    },
+    "descriptors": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "span",
+          "role",
+          "population",
+          "attribute",
+          "value"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^d[0-9]{1,2}$"
+          },
+          "span": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "population": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "attribute": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      }
+    },
+    "clauses": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text",
+          "intent",
+          "operation",
+          "entity_refs",
+          "descriptor_refs",
+          "topics",
+          "answerability"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^c[0-9]$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "intent": {
+            "enum": [
+              "fact_lookup"
+            ]
+          },
+          "operation": {
+            "enum": [
+              "lookup"
+            ]
+          },
+          "entity_refs": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "pattern": "^e[0-9]{1,2}$"
+            }
+          },
+          "descriptor_refs": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "pattern": "^d[0-9]{1,2}$"
+            }
+          },
+          "topics": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "people"
+              ]
+            }
+          },
+          "answerability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "retrieve",
+                  "aggregate_exact",
+                  "aggregate_unsupported",
+                  "too_broad"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "population": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "criterion": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "filters": {
+                "type": "object",
+                "maxProperties": 4,
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "basis": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "group_counts": {
+                "type": "object",
+                "maxProperties": 24,
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "items": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "extractor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "llm",
+            "rules",
+            "gate",
+            "cache"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "latency_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "confidence": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "ambiguity": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        }
+      }
+    }
+  }
+}

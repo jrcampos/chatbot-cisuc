@@ -1,0 +1,146 @@
+{
+ "manifest": {
+  "builder": "gazetteer-2",
+  "source": {
+   "n_chunks": 6185,
+   "chunks_per_type": {
+    "general_research_data": 99,
+    "news_article": 535,
+    "research_group": 76,
+    "research_project": 1252,
+    "researcher_profile": 4223
+   },
+   "corpus_sha256": "5101519723bae4341f79a1dd805e552d69d9f2d747fede1b562e1d62ab5c96aa",
+   "n_entities": 554,
+   "entity_set_sha256": "01daacfb57398bea154e4c60818a36fff95101c79bf6b8f1f501f57a3b2136af"
+  },
+  "counts": {
+   "people": 155,
+   "projects": 393,
+   "groups": 6,
+   "programmes": 22
+  },
+  "registry_sha256": "a95e6e747f570aece3683d00cb02888806df4c861befbdaa055ee31e2dff762d",
+  "build_seconds": 0.268
+ },
+ "aliases_total": 1491,
+ "aliases_per_kind": {
+  "full": 548,
+  "known": 215,
+  "surname": 113,
+  "no_particles": 20,
+  "first_last": 60,
+  "first_other": 173,
+  "initials_last": 19,
+  "initial_last": 1,
+  "group_name": 17,
+  "acronym": 159,
+  "long_name": 194
+ },
+ "ambiguous_aliases": 21,
+ "ambiguous_alias_examples": {
+  "cardoso": [
+   "person:17",
+   "person:2264",
+   "person:237",
+   "person:857"
+  ],
+  "boavida": [
+   "person:20",
+   "person:2528"
+  ],
+  "simoes": [
+   "person:1657",
+   "person:24",
+   "person:2435",
+   "person:39"
+  ],
+  "bento": [
+   "person:26",
+   "person:3266"
+  ],
+  "antonio jose": [
+   "person:2159",
+   "person:72"
+  ],
+  "rebelo": [
+   "person:1394",
+   "person:2605"
+  ],
+  "fonseca": [
+   "person:330",
+   "person:436",
+   "person:597"
+  ],
+  "abreu": [
+   "person:1150",
+   "person:2161"
+  ],
+  "antunes": [
+   "person:1999",
+   "person:834"
+  ],
+  "oliveira": [
+   "person:3485",
+   "person:564"
+  ],
+  "jorge cardoso": [
+   "person:2264",
+   "person:857"
+  ],
+  "j cardoso": [
+   "person:2264",
+   "person:857"
+  ],
+  "j silva": [
+   "person:11",
+   "person:23"
+  ],
+  "tavares": [
+   "person:2597",
+   "person:42"
+  ],
+  "joao cunha": [
+   "person:2188",
+   "person:87"
+  ]
+ },
+ "projects_with_programme": 247,
+ "projects_per_programme": {
+  "fct": 100,
+  "eu_other": 34,
+  "p2020": 24,
+  "cost": 12,
+  "fp7": 12,
+  "erasmus": 12,
+  "qren": 12,
+  "centro2030": 12,
+  "compete": 11,
+  "h2020": 10,
+  "fp6": 10,
+  "ani": 9,
+  "prr": 8,
+  "pt2030": 6,
+  "interreg": 5,
+  "horizon_europe": 5,
+  "msca": 3
+ },
+ "people_per_group": {
+  "ac": 28,
+  "cms": 39,
+  "is": 24,
+  "bai": 14,
+  "sse": 32,
+  "ncs": 18
+ },
+ "first_names_shared": {
+  "João": 11,
+  "Jorge": 7,
+  "Pedro": 6,
+  "Nuno": 5,
+  "Paulo": 5,
+  "Ana": 4,
+  "António": 4,
+  "Ricardo": 4
+ }
+}

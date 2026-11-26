@@ -5,3 +5,8 @@ requests>=2.31.0
 langchain-core>=0.1.52
 langchain-ollama>=0.0.1
 langchain-openai>=0.1.0
+# query understanding (query_understanding/ package)
+pyyaml>=6.0
+jsonschema>=4.0
+rapidfuzz==3.14.6
+dateparser==1.4.3

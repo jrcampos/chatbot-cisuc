@@ -33,6 +33,13 @@ for chave, valor in {
     "CALLS_SOURCE": "off",
     "CALLS_API_URL": "http://calls.invalid/query",
     "CALLS_TOP_K": "4",
+    "QU_MODE": "off",
+    "QU_MODEL": "fake-slm",
+    "QU_TIMEOUT_S": "3.5",
+    "QU_LOG_QUERY_TEXT": "false",
+    "QU_FACT_MAX_ROWS": "30",
+    "QU_FACT_MAX_TOKENS": "1200",
+    "QU_EVIDENCE_ENTITIES": "8",
 }.items():
     os.environ.setdefault(chave, valor)
 

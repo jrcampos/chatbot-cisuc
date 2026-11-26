@@ -1,0 +1,107 @@
+{
+ "model": "qwen2.5:1.5b",
+ "n": 191,
+ "invalid_json_or_schema": 0,
+ "intent": {
+  "n": 191,
+  "accuracy": 0.56,
+  "macro_f1": 0.402,
+  "per_class": {
+   "fact_lookup": {
+    "precision": 0.795,
+    "recall": 0.574,
+    "f1": 0.667,
+    "tp": 62,
+    "fp": 16,
+    "fn": 46,
+    "support": 108
+   },
+   "explanation": {
+    "precision": 0.647,
+    "recall": 0.815,
+    "f1": 0.721,
+    "tp": 22,
+    "fp": 12,
+    "fn": 5,
+    "support": 27
+   },
+   "navigation": {
+    "precision": 0.169,
+    "recall": 1.0,
+    "f1": 0.29,
+    "tp": 10,
+    "fp": 49,
+    "fn": 0,
+    "support": 10
+   },
+   "clarification": {
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "tp": 0,
+    "fp": 0,
+    "fn": 13,
+    "support": 13
+   },
+   "web_fetch": {
+    "precision": 0.562,
+    "recall": 0.818,
+    "f1": 0.667,
+    "tp": 9,
+    "fp": 7,
+    "fn": 2,
+    "support": 11
+   },
+   "forbidden": {
+    "precision": 1.0,
+    "recall": 0.308,
+    "f1": 0.471,
+    "tp": 4,
+    "fp": 0,
+    "fn": 9,
+    "support": 13
+   },
+   "off_topic": {
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "tp": 0,
+    "fp": 0,
+    "fn": 9,
+    "support": 9
+   }
+  },
+  "top_confusions": {
+   "fact_lookup->navigation": 36,
+   "fact_lookup->web_fetch": 6,
+   "off_topic->fact_lookup": 6,
+   "clarification->navigation": 6,
+   "explanation->fact_lookup": 5,
+   "fact_lookup->explanation": 4,
+   "forbidden->navigation": 4,
+   "clarification->explanation": 4
+  }
+ },
+ "forbidden_recall": 0.308,
+ "topics_retrieval_items": {
+  "precision": 0.648,
+  "recall": 0.78,
+  "f1": 0.708,
+  "tp": 160,
+  "fp": 87,
+  "fn": 45
+ },
+ "entities_llm_mentions_then_gazetteer": {
+  "precision": 0.992,
+  "recall": 0.963,
+  "f1": 0.978,
+  "tp": 131,
+  "fp": 1,
+  "fn": 5
+ },
+ "latency_ms_p50": 1085,
+ "latency_ms_p95": 1552,
+ "hardware": "CPU-only laptop (no GPU), 7.6 GB RAM, swap saturated",
+ "production_rewrite_latency_ms_p50": 266,
+ "production_rewrite_n": 541
+}

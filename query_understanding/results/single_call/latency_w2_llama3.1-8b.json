@@ -1,0 +1,15 @@
+{
+ "llama3.1:8b": {
+  "model": "llama3.1:8b",
+  "workers": 2,
+  "n": 60,
+  "errors": {},
+  "p50_ms": 1428.2,
+  "p90_ms": 1825.3,
+  "p95_ms": 1961.4,
+  "max_ms": 2330.7,
+  "wall_s": 44.4,
+  "prompt_tag": "p5ccecb77",
+  "when": "2026-10-29 14:38"
+ }
+}

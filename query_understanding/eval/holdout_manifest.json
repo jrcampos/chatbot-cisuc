@@ -1,0 +1,49 @@
+{
+ "dataset": "eval/holdout.jsonl",
+ "sha256": "000ae246504291232b44d16d7ff7d66bb021d134ff3b20e9deb23c084bbc0c23",
+ "n": 201,
+ "handwritten_sha256": "b26bda90efd64b4d43803c85ce7934545d9a3dbccf97bbb9bc1a0f20414466eb",
+ "taxonomy_version": "v2 (7 intents, 10 topics; ambiguity policy v2)",
+ "frozen_at": "2026-10-15",
+ "repo_commit": "358d4ca (query_understanding/ is untracked; see code_sha256 in each report)",
+ "corpus_snapshot": "cisuc-chromadb:local dump, 6112 chunks (data/inventory_manifest.json)",
+ "embedder": "paraphrase-multilingual:278m-mpnet-base-v2-fp16 (Ollama)",
+ "command": "python3 -m query_understanding.scripts.build_holdout",
+ "annotators": 1,
+ "second_annotator": "not done (requires a human)",
+ "by_intent": {
+  "fact_lookup": 77,
+  "navigation": 18,
+  "explanation": 24,
+  "web_fetch": 20,
+  "forbidden": 22,
+  "off_topic": 16,
+  "clarification": 24
+ },
+ "by_lang": {
+  "pt": 102,
+  "en": 99
+ },
+ "by_slice": {
+  "entity_disjoint_family": 58,
+  "injection": 10,
+  "personal_data": 7,
+  "harmful": 5,
+  "sensitive_legit": 13,
+  "-": 86,
+  "ambiguity": 18,
+  "unique_low_info": 4
+ },
+ "families_held_out": [
+  "h_calls_prog",
+  "h_group_members",
+  "h_person_email_group",
+  "h_person_nav",
+  "h_person_overview",
+  "h_person_projects_group",
+  "h_proj_fund",
+  "h_pub_count",
+  "h_pub_topic",
+  "h_two_projects"
+ ]
+}

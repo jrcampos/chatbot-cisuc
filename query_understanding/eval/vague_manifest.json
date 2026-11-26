@@ -1,0 +1,28 @@
+{
+ "dataset": "eval/vague.yaml",
+ "sha256": "59c8b24ec1e3ea8a1c73b5dff176be6097a93346c9066739bb02b192e28dc6fb",
+ "n": 74,
+ "frozen_at": "2026-10-28",
+ "written_before": "single-call prompt, schema, grounding rules and any tuning",
+ "annotators": 1,
+ "by_outcome": {
+  "count_unsupported": 8,
+  "count_exact": 8,
+  "list_partial": 3,
+  "list_exact": 2,
+  "clarify_entity": 7,
+  "answer_candidates": 2,
+  "answer": 18,
+  "clarify_referent": 8,
+  "clarify_broad": 5,
+  "multi": 6,
+  "refuse": 5,
+  "decline": 2
+ },
+ "by_lang": {
+  "en": 41,
+  "pt": 33
+ },
+ "corpus_snapshot": "2af957ff32f5bb13d602d7274b4e983ee2e93e7b96dd4fffc17ca79396398d3d",
+ "command": "python3 -m query_understanding.scripts.freeze_vague"
+}

@@ -1,5 +1,5 @@
 """
-Client for the RAG API used by the Orchestrator.
+Client for the RAG APIs used by the Orchestrator (RAG_CISUC by default, RAG_CALLS by `url`/`top_k`).
 
 Kept separate from orchestrator.py (which builds LLM clients at import time) so the
 retrieval calls can be unit-tested on their own.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 import requests
@@ -22,15 +23,16 @@ REQUEST_TIMEOUT: float = float(os.environ["RAG_REQUEST_TIMEOUT"])
 MAX_PARALLEL: int = int(os.environ["ORCH_RAG_MAX_PARALLEL"])
 
 
-def _consultar(consulta: str, timeout: float, debug: bool) -> dict[str, Any]:
+def _consultar(consulta: str, timeout: float, debug: bool, *, url: str = RAG_API_URL,
+               top_k: int = TOP_K) -> dict[str, Any]:
     """One RAG call; returns the response body (`results`, plus `trace` when `debug`).
     Any failure raises HTTP 502: an empty list would be indistinguishable from
     "no relevant context" and the LLM would answer (and be evaluated) without any."""
-    corpo: dict[str, Any] = {"query": consulta, "top_k": TOP_K}
+    corpo: dict[str, Any] = {"query": consulta, "top_k": top_k}
     if debug:
         corpo["debug"] = True
     try:
-        resposta = requests.post(RAG_API_URL, json=corpo, timeout=timeout)
+        resposta = requests.post(url, json=corpo, timeout=timeout)
         resposta.raise_for_status()
         dados = resposta.json()
         if "results" not in dados or (debug and "trace" not in dados):
@@ -43,14 +45,15 @@ def _consultar(consulta: str, timeout: float, debug: bool) -> dict[str, Any]:
         ) from e
 
 
-def pesquisar(consulta: str, timeout: float) -> list[dict[str, Any]]:
+def pesquisar(consulta: str, timeout: float, *, url: str = RAG_API_URL, top_k: int = TOP_K) -> list[dict[str, Any]]:
     """One RAG query: the result chunks."""
-    return _consultar(consulta, timeout, False)["results"]
+    return _consultar(consulta, timeout, False, url=url, top_k=top_k)["results"]
 
 
-def pesquisar_com_traco(consulta: str, timeout: float) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def pesquisar_com_traco(consulta: str, timeout: float, *, url: str = RAG_API_URL,
+                        top_k: int = TOP_K) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """One RAG query asking for the per-stage trace: (result chunks, trace)."""
-    dados = _consultar(consulta, timeout, True)
+    dados = _consultar(consulta, timeout, True, url=url, top_k=top_k)
     return dados["results"], dados["trace"]
 
 
@@ -75,11 +78,12 @@ def _varias(consultas: list[str], consultar: Any) -> list[Any]:
         executor.shutdown(wait=False, cancel_futures=True)
 
 
-def pesquisar_varias(consultas: list[str]) -> list[list[dict[str, Any]]]:
+def pesquisar_varias(consultas: list[str], *, url: str = RAG_API_URL, top_k: int = TOP_K) -> list[list[dict[str, Any]]]:
     """Run several queries and return the result lists in the SAME order as `consultas`."""
-    return _varias(consultas, pesquisar)
+    return _varias(consultas, partial(pesquisar, url=url, top_k=top_k))
 
 
-def pesquisar_varias_com_traco(consultas: list[str]) -> list[tuple[list[dict[str, Any]], dict[str, Any]]]:
+def pesquisar_varias_com_traco(consultas: list[str], *, url: str = RAG_API_URL,
+                               top_k: int = TOP_K) -> list[tuple[list[dict[str, Any]], dict[str, Any]]]:
     """Same as pesquisar_varias, but each item is (result chunks, per-stage trace)."""
-    return _varias(consultas, pesquisar_com_traco)
+    return _varias(consultas, partial(pesquisar_com_traco, url=url, top_k=top_k))

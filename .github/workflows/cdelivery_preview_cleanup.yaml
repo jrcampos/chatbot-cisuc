@@ -18,6 +18,8 @@ jobs:
 
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OLLAMA_URL: ${{ secrets.OLLAMA_URL }}
+      EXTSRC_DB_PASSWORD: ${{ secrets.EXTSRC_DB_PASSWORD }}
+      EXTSRC_DB_READER_PASSWORD: ${{ secrets.EXTSRC_DB_READER_PASSWORD }}
     steps:
       - name: Check out default branch
         uses: actions/checkout@v6
@@ -50,3 +52,6 @@ jobs:
               [[ -n "$image" ]] && docker image rm "$image" || true
             done < /tmp/preview-images.txt
           fi
+
+      - name: Prune unused Docker build cache
+        run: docker builder prune -af --filter "until=168h"

@@ -30,6 +30,9 @@ for chave, valor in {
     "MODEL_SLM": "fake-slm",
     "MODEL_CHAT": "fake-llm",
     "OLLAMA_URL": "http://ollama.invalid",
+    "CALLS_SOURCE": "off",
+    "CALLS_API_URL": "http://calls.invalid/query",
+    "CALLS_TOP_K": "4",
 }.items():
     os.environ.setdefault(chave, valor)
 

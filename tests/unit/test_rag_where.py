@@ -179,3 +179,20 @@ def test_cache_separates_filtered_and_unfiltered_results(engine, monkeypatch):
     assert {r["metadata"]["Entity_Name"] for r in a} == {"Bruno Costa"}
     assert len(b) == len(CORPUS)
     retrieval._query_cache.clear()
+
+
+def test_group_filter_maps_to_boolean_flags(engine, monkeypatch):
+    corpus = [chunk("alpha systems", type="t", group_is=True, entity_id="person:1"),
+              chunk("alpha beta", type="t", group_ac=True, entity_id="person:2")]
+    monkeypatch.setattr(retrieval, "docs_para_bm25", corpus)
+    retrieval._bm25_subset_cache.clear()
+    assert _matches(corpus[0].metadata, {"group": ["is"]})
+    assert not _matches(corpus[1].metadata, {"group": ["is"]})
+    assert _matches(corpus[1].metadata, {"group": ["is", "AC"]})
+    assert retrieval._chroma_filter({"group": ["is", "ac"]}) == {"$or": [{"group_is": True}, {"group_ac": True}]}
+    assert retrieval._chroma_filter({"group": ["is"], "entity_id": ["person:1"]}) == {
+        "$and": [{"group_is": True}, {"entity_id": {"$in": ["person:1"]}}]}
+
+
+def test_entity_id_list_filter(engine):
+    assert validate_where({"entity_id": ["person:1", "person:2"]}) == {"entity_id": ["person:1", "person:2"]}

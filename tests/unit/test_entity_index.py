@@ -40,8 +40,8 @@ def test_people_groups_and_leaders():
     assert d["people"]["person:1"]["name"] == "Ana Silva"
     assert d["people"]["person:1"]["leads"] == ["sse"]
     assert d["people"]["person:3"]["leads"] == []          # a lab, not a research group
-    assert d["groups"]["ac"]["members"] == ["person:2", "person:3"]
-    assert d["groups"]["sse"]["leaders"] == ["person:1"]
+    assert d["groups"]["group:ac"]["members"] == ["person:2", "person:3"]
+    assert d["groups"]["group:sse"]["leaders"] == ["person:1"]
     assert d["people"]["person:1"]["interests"] == ["Fault injection", "AI"]
 
 
@@ -53,7 +53,7 @@ def test_projects_members_groups_and_fields():
     assert p["keywords"] == ["a", "b", "c"]
     assert (p["funder"], p["start"], p["end"]) == ("FCT", "2020-01-01", "2022-12-31")
     assert d["projects"]["project:11"]["members"] == ["person:3"]   # listed under the user
-    assert d["groups"]["sse"]["projects"] == ["project:10"]
+    assert d["groups"]["group:sse"]["projects"] == ["project:10"]
     assert d["people"]["person:2"]["projects"] == ["project:10"]
 
 
@@ -81,3 +81,14 @@ def test_helpers():
 
 def test_deterministic():
     assert idx() == idx()
+
+
+def test_merge_areas():
+    from structured.entity_index import merge_areas
+    d = idx()
+    n = merge_areas(d, [{"id": "person:1", "main_areas": ["ai"], "other_areas": ["health"], "topics": ["x"]},
+                        {"id": "project:10", "main_areas": ["dependability"]}, {"id": "person:999", "main_areas": ["ai"]}])
+    assert n == 2
+    assert d["people"]["person:1"]["areas"] == ["ai", "health"]
+    assert d["projects"]["project:10"]["areas"] == ["dependability"]
+    assert d["counts"]["with_areas"] == 2

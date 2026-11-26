@@ -1,0 +1,11 @@
+rank_bm25==0.2.2
+rapidfuzz==3.14.6
+dateparser==1.4.3
+numpy
+scikit-learn==1.9.1
+pyyaml
+jsonschema
+requests
+chromadb-client==1.5.9  # only for scripts/dump_chroma.py
+pytest
+ruff

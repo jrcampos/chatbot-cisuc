@@ -1,0 +1,208 @@
+{
+ "artificial intelligence": {
+  "question": "Who works in artificial intelligence at CISUC?",
+  "silver_size": 80,
+  "plan": {
+   "people_in_context": 7,
+   "silver_found": 6,
+   "recall": 0.075,
+   "precision_people": 0.857
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 12,
+   "recall": 0.15,
+   "precision_people": 0.8
+  },
+  "plan_diverse": {
+   "people_in_context": 8,
+   "silver_found": 7,
+   "recall": 0.087,
+   "precision_people": 0.875
+  },
+  "index": {
+   "people": 80
+  }
+ },
+ "machine learning": {
+  "question": "Which researchers work on machine learning?",
+  "silver_size": 61,
+  "plan": {
+   "people_in_context": 9,
+   "silver_found": 7,
+   "recall": 0.115,
+   "precision_people": 0.778
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 13,
+   "recall": 0.213,
+   "precision_people": 0.867
+  },
+  "plan_diverse": {
+   "people_in_context": 10,
+   "silver_found": 8,
+   "recall": 0.131,
+   "precision_people": 0.8
+  },
+  "index": {
+   "people": 61
+  }
+ },
+ "security": {
+  "question": "Who does research on cybersecurity?",
+  "silver_size": 31,
+  "plan": {
+   "people_in_context": 9,
+   "silver_found": 5,
+   "recall": 0.161,
+   "precision_people": 0.556
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 8,
+   "recall": 0.258,
+   "precision_people": 0.533
+  },
+  "plan_diverse": {
+   "people_in_context": 11,
+   "silver_found": 7,
+   "recall": 0.226,
+   "precision_people": 0.636
+  },
+  "index": {
+   "people": 31
+  }
+ },
+ "networks": {
+  "question": "Who works on communication networks and IoT?",
+  "silver_size": 17,
+  "plan": {
+   "people_in_context": 8,
+   "silver_found": 5,
+   "recall": 0.294,
+   "precision_people": 0.625
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 11,
+   "recall": 0.647,
+   "precision_people": 0.733
+  },
+  "plan_diverse": {
+   "people_in_context": 11,
+   "silver_found": 8,
+   "recall": 0.471,
+   "precision_people": 0.727
+  },
+  "index": {
+   "people": 17
+  }
+ },
+ "music": {
+  "question": "Who works on music research at CISUC?",
+  "silver_size": 9,
+  "plan": {
+   "people_in_context": 7,
+   "silver_found": 5,
+   "recall": 0.556,
+   "precision_people": 0.714
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 7,
+   "recall": 0.778,
+   "precision_people": 0.467
+  },
+  "plan_diverse": {
+   "people_in_context": 9,
+   "silver_found": 6,
+   "recall": 0.667,
+   "precision_people": 0.667
+  },
+  "index": {
+   "people": 9
+  }
+ },
+ "natural language": {
+  "question": "Who works on natural language processing?",
+  "silver_size": 8,
+  "plan": {
+   "people_in_context": 5,
+   "silver_found": 4,
+   "recall": 0.5,
+   "precision_people": 0.8
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 5,
+   "recall": 0.625,
+   "precision_people": 0.333
+  },
+  "plan_diverse": {
+   "people_in_context": 9,
+   "silver_found": 4,
+   "recall": 0.5,
+   "precision_people": 0.444
+  },
+  "index": {
+   "people": 8
+  }
+ },
+ "visualization": {
+  "question": "Who works on data visualization?",
+  "silver_size": 8,
+  "plan": {
+   "people_in_context": 4,
+   "silver_found": 4,
+   "recall": 0.5,
+   "precision_people": 1.0
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 7,
+   "recall": 0.875,
+   "precision_people": 0.467
+  },
+  "plan_diverse": {
+   "people_in_context": 8,
+   "silver_found": 6,
+   "recall": 0.75,
+   "precision_people": 0.75
+  },
+  "index": {
+   "people": 8
+  }
+ },
+ "dependability": {
+  "question": "Who works on dependability?",
+  "silver_size": 29,
+  "plan": {
+   "people_in_context": 4,
+   "silver_found": 4,
+   "recall": 0.138,
+   "precision_people": 1.0
+  },
+  "diverse": {
+   "people_in_context": 15,
+   "silver_found": 11,
+   "recall": 0.379,
+   "precision_people": 0.733
+  },
+  "plan_diverse": {
+   "people_in_context": 8,
+   "silver_found": 7,
+   "recall": 0.241,
+   "precision_people": 0.875
+  },
+  "index": {
+   "people": 29
+  }
+ },
+ "_total": {
+  "silver": 243,
+  "plan_recall": 0.165,
+  "diverse_recall": 0.305,
+  "plan_diverse_recall": 0.218
+ }
+}

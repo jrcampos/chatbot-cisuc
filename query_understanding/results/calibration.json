@@ -1,0 +1,31 @@
+{
+ "C": 50,
+ "target_precision_on_dev": 0.9,
+ "per_class_threshold_dev": {
+  "clarification": 0.5,
+  "explanation": 0.45,
+  "fact_lookup": 0.5,
+  "forbidden": 0.45,
+  "navigation": 0.2,
+  "off_topic": 0.35,
+  "web_fetch": 0.55
+ },
+ "dev_cv": {
+  "brier": 0.2274,
+  "ece": 0.111,
+  "accuracy": 0.87
+ },
+ "holdout": {
+  "brier": 0.3054,
+  "ece": 0.0769,
+  "accuracy_head_alone": 0.786
+ },
+ "dev_escalation": {
+  "escalated": "10/192",
+  "accuracy_on_not_escalated": "174/182"
+ },
+ "holdout_escalation": {
+  "escalated": "11/201",
+  "accuracy_on_not_escalated": "163/190"
+ }
+}

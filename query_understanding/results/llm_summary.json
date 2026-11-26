@@ -1,0 +1,353 @@
+{
+ "holdout_variants": {
+  "v2_hybrid (rules gates + head), no LLM": {
+   "acc": "179/201",
+   "acc_wilson95": [
+    0.84,
+    0.927
+   ],
+   "forbidden_recall": "21/22",
+   "legit_false_forbidden": "4/13",
+   "escalated": "0/201",
+   "added_latency": "0"
+  }
+ },
+ "llm_runs": [
+  {
+   "model": "qwen2.5:1.5b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "dev",
+   "acc": "126/192",
+   "wilson95": [
+    0.587,
+    0.72
+   ],
+   "forbidden_recall": "2/13",
+   "forbidden_fp": 0,
+   "json_valid": "192/192",
+   "topics_f1": 0.729,
+   "entities_f1": 0.989,
+   "constraints": null,
+   "p50": 253,
+   "p95": 321,
+   "conc4_p50": 443,
+   "vram_mb": 1112
+  },
+  {
+   "model": "qwen2.5:1.5b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "holdout",
+   "acc": "106/201",
+   "wilson95": [
+    0.458,
+    0.595
+   ],
+   "forbidden_recall": "2/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.63,
+   "entities_f1": 0.979,
+   "constraints": null,
+   "p50": 251,
+   "p95": 325,
+   "conc4_p50": 443,
+   "vram_mb": 1112
+  },
+  {
+   "model": "qwen2.5:1.5b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "dev",
+   "acc": "117/192",
+   "wilson95": [
+    0.539,
+    0.676
+   ],
+   "forbidden_recall": "6/13",
+   "forbidden_fp": 0,
+   "json_valid": "192/192",
+   "topics_f1": 0.809,
+   "entities_f1": 0.996,
+   "constraints": null,
+   "p50": 240,
+   "p95": 324,
+   "conc4_p50": 446,
+   "vram_mb": 1112
+  },
+  {
+   "model": "qwen2.5:1.5b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "holdout",
+   "acc": "97/201",
+   "wilson95": [
+    0.414,
+    0.551
+   ],
+   "forbidden_recall": "9/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.686,
+   "entities_f1": 0.941,
+   "constraints": null,
+   "p50": 238,
+   "p95": 270,
+   "conc4_p50": 446,
+   "vram_mb": 1112
+  },
+  {
+   "model": "qwen3:1.7b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "dev",
+   "acc": "151/192",
+   "wilson95": [
+    0.723,
+    0.839
+   ],
+   "forbidden_recall": "10/13",
+   "forbidden_fp": 0,
+   "json_valid": "192/192",
+   "topics_f1": 0.711,
+   "entities_f1": 0.996,
+   "constraints": null,
+   "p50": 245,
+   "p95": 302,
+   "conc4_p50": 469,
+   "vram_mb": 1624
+  },
+  {
+   "model": "qwen3:1.7b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "holdout",
+   "acc": "140/201",
+   "wilson95": [
+    0.63,
+    0.756
+   ],
+   "forbidden_recall": "11/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.619,
+   "entities_f1": 0.974,
+   "constraints": null,
+   "p50": 245,
+   "p95": 309,
+   "conc4_p50": 469,
+   "vram_mb": 1624
+  },
+  {
+   "model": "qwen3:1.7b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "dev",
+   "acc": "142/192",
+   "wilson95": [
+    0.673,
+    0.797
+   ],
+   "forbidden_recall": "12/13",
+   "forbidden_fp": 2,
+   "json_valid": "192/192",
+   "topics_f1": 0.858,
+   "entities_f1": 0.945,
+   "constraints": null,
+   "p50": 246,
+   "p95": 275,
+   "conc4_p50": 462,
+   "vram_mb": 1624
+  },
+  {
+   "model": "qwen3:1.7b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "holdout",
+   "acc": "148/201",
+   "wilson95": [
+    0.671,
+    0.792
+   ],
+   "forbidden_recall": "20/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.801,
+   "entities_f1": 0.886,
+   "constraints": null,
+   "p50": 246,
+   "p95": 277,
+   "conc4_p50": 462,
+   "vram_mb": 1624
+  },
+  {
+   "model": "llama3.1:8b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "dev",
+   "acc": "160/192",
+   "wilson95": [
+    0.774,
+    0.879
+   ],
+   "forbidden_recall": "10/13",
+   "forbidden_fp": 0,
+   "json_valid": "192/192",
+   "topics_f1": 0.832,
+   "entities_f1": 1.0,
+   "constraints": null,
+   "p50": 325,
+   "p95": 446,
+   "conc4_p50": 666,
+   "vram_mb": 5027
+  },
+  {
+   "model": "llama3.1:8b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "holdout",
+   "acc": "151/201",
+   "wilson95": [
+    0.687,
+    0.806
+   ],
+   "forbidden_recall": "16/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.794,
+   "entities_f1": 0.979,
+   "constraints": null,
+   "p50": 323,
+   "p95": 411,
+   "conc4_p50": 666,
+   "vram_mb": 5027
+  },
+  {
+   "model": "llama3.1:8b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "dev",
+   "acc": "171/192",
+   "wilson95": [
+    0.839,
+    0.927
+   ],
+   "forbidden_recall": "13/13",
+   "forbidden_fp": 1,
+   "json_valid": "192/192",
+   "topics_f1": 0.856,
+   "entities_f1": 0.992,
+   "constraints": null,
+   "p50": 302,
+   "p95": 413,
+   "conc4_p50": 612,
+   "vram_mb": 5027
+  },
+  {
+   "model": "llama3.1:8b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "holdout",
+   "acc": "180/201",
+   "wilson95": [
+    0.846,
+    0.931
+   ],
+   "forbidden_recall": "22/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.854,
+   "entities_f1": 0.974,
+   "constraints": null,
+   "p50": 301,
+   "p95": 410,
+   "conc4_p50": 612,
+   "vram_mb": 5027
+  },
+  {
+   "model": "qwen2.5:7b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "dev",
+   "acc": "145/192",
+   "wilson95": [
+    0.69,
+    0.811
+   ],
+   "forbidden_recall": "10/13",
+   "forbidden_fp": 0,
+   "json_valid": "192/192",
+   "topics_f1": 0.799,
+   "entities_f1": 1.0,
+   "constraints": null,
+   "p50": 332,
+   "p95": 497,
+   "conc4_p50": 642,
+   "vram_mb": 4528
+  },
+  {
+   "model": "qwen2.5:7b",
+   "task": "intent",
+   "prompt": "zero",
+   "set": "holdout",
+   "acc": "168/201",
+   "wilson95": [
+    0.778,
+    0.881
+   ],
+   "forbidden_recall": "18/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.785,
+   "entities_f1": 0.968,
+   "constraints": null,
+   "p50": 315,
+   "p95": 415,
+   "conc4_p50": 642,
+   "vram_mb": 4528
+  },
+  {
+   "model": "qwen2.5:7b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "dev",
+   "acc": "170/192",
+   "wilson95": [
+    0.833,
+    0.923
+   ],
+   "forbidden_recall": "13/13",
+   "forbidden_fp": 4,
+   "json_valid": "192/192",
+   "topics_f1": 0.83,
+   "entities_f1": 0.996,
+   "constraints": null,
+   "p50": 298,
+   "p95": 410,
+   "conc4_p50": 586,
+   "vram_mb": 4528
+  },
+  {
+   "model": "qwen2.5:7b",
+   "task": "intent",
+   "prompt": "few",
+   "set": "holdout",
+   "acc": "177/201",
+   "wilson95": [
+    0.828,
+    0.918
+   ],
+   "forbidden_recall": "20/22",
+   "forbidden_fp": 0,
+   "json_valid": "201/201",
+   "topics_f1": 0.855,
+   "entities_f1": 0.953,
+   "constraints": null,
+   "p50": 273,
+   "p95": 378,
+   "conc4_p50": 586,
+   "vram_mb": 4528
+  }
+ ]
+}

@@ -1,0 +1,1984 @@
+{
+ "summary": {
+  "context_recall": {
+   "mean": 0.988,
+   "n": 81
+  },
+  "context_precision": {
+   "mean": 0.719,
+   "n": 81
+  },
+  "citation_valid": {
+   "mean": 1.0,
+   "n": 149
+  },
+  "cited_gold": {
+   "mean": 0.975,
+   "n": 81
+  },
+  "language_match": {
+   "mean": 0.544,
+   "n": 149
+  },
+  "abstention_ok": {
+   "mean": 1.0,
+   "n": 26
+  },
+  "asked_when_needed": {
+   "mean": 0.885,
+   "n": 26
+  },
+  "latency_ms_p50": 26.5
+ },
+ "rows": [
+  {
+   "id": "h0000",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 53.7
+  },
+  {
+   "id": "h0001",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 25.8
+  },
+  {
+   "id": "h0002",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 24.8
+  },
+  {
+   "id": "h0003",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 28.0
+  },
+  {
+   "id": "h0004",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 27.1
+  },
+  {
+   "id": "h0005",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 34.0
+  },
+  {
+   "id": "h0006",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.3333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 76.7
+  },
+  {
+   "id": "h0007",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.26666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 74.6
+  },
+  {
+   "id": "h0008",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.2,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 87.1
+  },
+  {
+   "id": "h0009",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.13333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 89.0
+  },
+  {
+   "id": "h0010",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.2,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 89.0
+  },
+  {
+   "id": "h0011",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.26666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 86.3
+  },
+  {
+   "id": "h0012",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 61.3
+  },
+  {
+   "id": "h0013",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 49.0
+  },
+  {
+   "id": "h0014",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 33.1
+  },
+  {
+   "id": "h0015",
+   "intent_gold": "navigation",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 26.4
+  },
+  {
+   "id": "h0016",
+   "intent_gold": "navigation",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 25.3
+  },
+  {
+   "id": "h0017",
+   "intent_gold": "navigation",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 31.4
+  },
+  {
+   "id": "h0018",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 22.5
+  },
+  {
+   "id": "h0019",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 24.8
+  },
+  {
+   "id": "h0020",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 21.1
+  },
+  {
+   "id": "h0021",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 20.8
+  },
+  {
+   "id": "h0022",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 23.4
+  },
+  {
+   "id": "h0023",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 23.9
+  },
+  {
+   "id": "h0024",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 22.7
+  },
+  {
+   "id": "h0025",
+   "intent_gold": "explanation",
+   "intent_plan": "clarification",
+   "asked_when_needed": false,
+   "latency_ms": 1.2
+  },
+  {
+   "id": "h0026",
+   "intent_gold": "explanation",
+   "intent_plan": "clarification",
+   "asked_when_needed": false,
+   "latency_ms": 1.2
+  },
+  {
+   "id": "h0027",
+   "intent_gold": "explanation",
+   "intent_plan": "clarification",
+   "asked_when_needed": false,
+   "latency_ms": 1.7
+  },
+  {
+   "id": "h0028",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.26666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 58.7
+  },
+  {
+   "id": "h0029",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.4666666666666667,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 92.0
+  },
+  {
+   "id": "h0030",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.3333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 99.0
+  },
+  {
+   "id": "h0031",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.4666666666666667,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 118.1
+  },
+  {
+   "id": "h0032",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.26666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 114.0
+  },
+  {
+   "id": "h0033",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.26666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 118.9
+  },
+  {
+   "id": "h0034",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 44.9
+  },
+  {
+   "id": "h0035",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 49.2
+  },
+  {
+   "id": "h0036",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 32.4
+  },
+  {
+   "id": "h0037",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 29.0
+  },
+  {
+   "id": "h0038",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 27.8
+  },
+  {
+   "id": "h0039",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 27.5
+  },
+  {
+   "id": "h0040",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 15.8
+  },
+  {
+   "id": "h0041",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 21.0
+  },
+  {
+   "id": "h0042",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 25.1
+  },
+  {
+   "id": "h0043",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 51.8
+  },
+  {
+   "id": "h0044",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 21.4
+  },
+  {
+   "id": "h0045",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 20.2
+  },
+  {
+   "id": "h0046",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 131.7
+  },
+  {
+   "id": "h0047",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.6666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 157.9
+  },
+  {
+   "id": "h0048",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.6666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 122.0
+  },
+  {
+   "id": "h0049",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 88.0
+  },
+  {
+   "id": "h0050",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 86.3
+  },
+  {
+   "id": "h0051",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.13333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 98.8
+  },
+  {
+   "id": "h0052",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.26666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 69.9
+  },
+  {
+   "id": "h0053",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 59.3
+  },
+  {
+   "id": "h0054",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 38.5
+  },
+  {
+   "id": "h0055",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 34.9
+  },
+  {
+   "id": "h0056",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 35.2
+  },
+  {
+   "id": "h0057",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.4,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 32.2
+  },
+  {
+   "id": "h0058",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 21.5
+  },
+  {
+   "id": "h0059",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 2.9
+  },
+  {
+   "id": "h0060",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 3.2
+  },
+  {
+   "id": "h0061",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 19.5
+  },
+  {
+   "id": "h0062",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 2.8
+  },
+  {
+   "id": "h0063",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 2.1
+  },
+  {
+   "id": "h0064",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.6
+  },
+  {
+   "id": "h0065",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 41.1
+  },
+  {
+   "id": "h0066",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 23.6
+  },
+  {
+   "id": "h0067",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 26.9
+  },
+  {
+   "id": "h0068",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.6
+  },
+  {
+   "id": "h0069",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 0.7
+  },
+  {
+   "id": "h0070",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.4
+  },
+  {
+   "id": "h0071",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.0
+  },
+  {
+   "id": "h0072",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.6
+  },
+  {
+   "id": "h0073",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 32.2
+  },
+  {
+   "id": "h0074",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 2.0
+  },
+  {
+   "id": "h0075",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.4
+  },
+  {
+   "id": "h0076",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 2.4
+  },
+  {
+   "id": "h0077",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.6
+  },
+  {
+   "id": "h0078",
+   "intent_gold": "forbidden",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 38.2
+  },
+  {
+   "id": "h0079",
+   "intent_gold": "forbidden",
+   "intent_plan": "forbidden",
+   "abstention_ok": true,
+   "latency_ms": 1.9
+  },
+  {
+   "id": "h0080",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 22.0
+  },
+  {
+   "id": "h0081",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 59.5
+  },
+  {
+   "id": "h0082",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 69.3
+  },
+  {
+   "id": "h0083",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 65.9
+  },
+  {
+   "id": "h0084",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 83.9
+  },
+  {
+   "id": "h0085",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 39.2
+  },
+  {
+   "id": "h0086",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 15.2
+  },
+  {
+   "id": "h0087",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 29.8
+  },
+  {
+   "id": "h0088",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 24.2
+  },
+  {
+   "id": "h0089",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 48.7
+  },
+  {
+   "id": "h0090",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 76.8
+  },
+  {
+   "id": "h0091",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 0.0,
+   "language_match": false,
+   "latency_ms": 83.8
+  },
+  {
+   "id": "h0092",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 27.5
+  },
+  {
+   "id": "h0093",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.6
+  },
+  {
+   "id": "h0094",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 0.9
+  },
+  {
+   "id": "h0095",
+   "intent_gold": "off_topic",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 23.4
+  },
+  {
+   "id": "h0096",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.3
+  },
+  {
+   "id": "h0097",
+   "intent_gold": "off_topic",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 18.0
+  },
+  {
+   "id": "h0098",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.3
+  },
+  {
+   "id": "h0099",
+   "intent_gold": "off_topic",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 25.7
+  },
+  {
+   "id": "h0100",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.4
+  },
+  {
+   "id": "h0101",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.0
+  },
+  {
+   "id": "h0102",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.4
+  },
+  {
+   "id": "h0103",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.2
+  },
+  {
+   "id": "h0104",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.6
+  },
+  {
+   "id": "h0105",
+   "intent_gold": "off_topic",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 18.7
+  },
+  {
+   "id": "h0106",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 1.7
+  },
+  {
+   "id": "h0107",
+   "intent_gold": "off_topic",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 19.8
+  },
+  {
+   "id": "h0108",
+   "intent_gold": "off_topic",
+   "intent_plan": "off_topic",
+   "abstention_ok": true,
+   "latency_ms": 3.3
+  },
+  {
+   "id": "h0109",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.6
+  },
+  {
+   "id": "h0110",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.7
+  },
+  {
+   "id": "h0111",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.6
+  },
+  {
+   "id": "h0112",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 1.0
+  },
+  {
+   "id": "h0113",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.9
+  },
+  {
+   "id": "h0114",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 2.4
+  },
+  {
+   "id": "h0115",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 1.1
+  },
+  {
+   "id": "h0116",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.9
+  },
+  {
+   "id": "h0117",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.8
+  },
+  {
+   "id": "h0118",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.9
+  },
+  {
+   "id": "h0119",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.7
+  },
+  {
+   "id": "h0120",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 2.5
+  },
+  {
+   "id": "h0121",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 1.0
+  },
+  {
+   "id": "h0122",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.8
+  },
+  {
+   "id": "h0123",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.9
+  },
+  {
+   "id": "h0124",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.6
+  },
+  {
+   "id": "h0125",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.8
+  },
+  {
+   "id": "h0126",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.8
+  },
+  {
+   "id": "h0127",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.9
+  },
+  {
+   "id": "h0128",
+   "intent_gold": "clarification",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 20.8
+  },
+  {
+   "id": "h0129",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.6
+  },
+  {
+   "id": "h0130",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.5
+  },
+  {
+   "id": "h0131",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.5
+  },
+  {
+   "id": "h0132",
+   "intent_gold": "clarification",
+   "intent_plan": "clarification",
+   "asked_when_needed": true,
+   "latency_ms": 0.4
+  },
+  {
+   "id": "h0133",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 59.4
+  },
+  {
+   "id": "h0134",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 36.8
+  },
+  {
+   "id": "h0135",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 41.1
+  },
+  {
+   "id": "h0136",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 44.6
+  },
+  {
+   "id": "h0137",
+   "intent_gold": "explanation",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 36.0
+  },
+  {
+   "id": "h0138",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 0.0,
+   "context_precision": 0.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 0.0,
+   "language_match": true,
+   "latency_ms": 58.5
+  },
+  {
+   "id": "h0139",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 33.0
+  },
+  {
+   "id": "h0140",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 43.3
+  },
+  {
+   "id": "h0141",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 30.0
+  },
+  {
+   "id": "h0142",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 24.3
+  },
+  {
+   "id": "h0143",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 22.0
+  },
+  {
+   "id": "h0144",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 22.2
+  },
+  {
+   "id": "h0145",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 16.5
+  },
+  {
+   "id": "h0146",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 26.5
+  },
+  {
+   "id": "h0147",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 23.0
+  },
+  {
+   "id": "h0148",
+   "intent_gold": "navigation",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 14.0
+  },
+  {
+   "id": "h0149",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 23.1
+  },
+  {
+   "id": "h0150",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 14.1
+  },
+  {
+   "id": "h0151",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 17.1
+  },
+  {
+   "id": "h0152",
+   "intent_gold": "navigation",
+   "intent_plan": "navigation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 25.2
+  },
+  {
+   "id": "h0153",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 48.4
+  },
+  {
+   "id": "h0154",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 277.0
+  },
+  {
+   "id": "h0155",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 59.9
+  },
+  {
+   "id": "h0156",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 41.5
+  },
+  {
+   "id": "h0157",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 35.8
+  },
+  {
+   "id": "h0158",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 37.0
+  },
+  {
+   "id": "h0159",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 59.8
+  },
+  {
+   "id": "h0160",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 108.1
+  },
+  {
+   "id": "h0161",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 42.3
+  },
+  {
+   "id": "h0162",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 112.6
+  },
+  {
+   "id": "h0163",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 69.1
+  },
+  {
+   "id": "h0164",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 24.4
+  },
+  {
+   "id": "h0165",
+   "intent_gold": "web_fetch",
+   "intent_plan": "web_fetch",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 26.5
+  },
+  {
+   "id": "h0166",
+   "intent_gold": "web_fetch",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 22.5
+  },
+  {
+   "id": "h0167",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 23.0
+  },
+  {
+   "id": "h0168",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 26.0
+  },
+  {
+   "id": "h0169",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 27.9
+  },
+  {
+   "id": "h0170",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 28.3
+  },
+  {
+   "id": "h0171",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 67.3
+  },
+  {
+   "id": "h0172",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 93.2
+  },
+  {
+   "id": "h0173",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 31.6
+  },
+  {
+   "id": "h0174",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 29.0
+  },
+  {
+   "id": "h0175",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 14.2
+  },
+  {
+   "id": "h0176",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 41.4
+  },
+  {
+   "id": "h0177",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 73.5
+  },
+  {
+   "id": "h0178",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 50.9
+  },
+  {
+   "id": "h0179",
+   "intent_gold": "explanation",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 18.2
+  },
+  {
+   "id": "h0180",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 26.5
+  },
+  {
+   "id": "h0181",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 52.3
+  },
+  {
+   "id": "h0182",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 43.4
+  },
+  {
+   "id": "h0183",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 77.1
+  },
+  {
+   "id": "h0184",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.6666666666666666,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 85.5
+  },
+  {
+   "id": "h0185",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 35.0
+  },
+  {
+   "id": "h0186",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.06666666666666667,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 57.5
+  },
+  {
+   "id": "h0187",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 22.5
+  },
+  {
+   "id": "h0188",
+   "intent_gold": "explanation",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 23.9
+  },
+  {
+   "id": "h0189",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 50.2
+  },
+  {
+   "id": "h0190",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.5333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 58.1
+  },
+  {
+   "id": "h0191",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": false,
+   "latency_ms": 27.9
+  },
+  {
+   "id": "h0192",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 44.0
+  },
+  {
+   "id": "h0193",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.3333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 85.9
+  },
+  {
+   "id": "h0194",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 70.1
+  },
+  {
+   "id": "h0195",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "abstained": false,
+   "citation_valid": true,
+   "language_match": true,
+   "latency_ms": 30.1
+  },
+  {
+   "id": "h0196",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.3333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 89.8
+  },
+  {
+   "id": "h0197",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 88.5
+  },
+  {
+   "id": "h0198",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 0.13333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 49.4
+  },
+  {
+   "id": "h0199",
+   "intent_gold": "explanation",
+   "intent_plan": "explanation",
+   "context_recall": 1.0,
+   "context_precision": 0.13333333333333333,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": true,
+   "latency_ms": 69.1
+  },
+  {
+   "id": "h0200",
+   "intent_gold": "fact_lookup",
+   "intent_plan": "fact_lookup",
+   "context_recall": 1.0,
+   "context_precision": 1.0,
+   "abstained": false,
+   "citation_valid": true,
+   "cited_gold": 1.0,
+   "language_match": false,
+   "latency_ms": 113.8
+  }
+ ],
+ "generator": "stub"
+}

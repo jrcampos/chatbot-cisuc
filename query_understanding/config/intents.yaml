@@ -1,0 +1,191 @@
+# Query-understanding configuration (prototype, v1).
+# Everything the planner decides is driven from this file: intents, topics,
+# intent->source routing, temperature, guardrails, RBAC role and fallback.
+# Validated at load time by query_understanding/config.py (unknown keys, unknown
+# source ids or topics referenced from an intent fail loudly).
+version: 1
+
+limits:
+  max_sub_queries: 4          # hard cap; plans above this are REJECTED, not truncated
+  max_entities: 6
+  max_topics: 4
+  max_query_chars: 2000
+  max_subquery_chars: 300
+  max_plan_bytes: 16384
+  max_json_depth: 4           # plan -> sub_queries -> item -> filters (no deeper)
+  planner_timeout_ms: 1500    # over budget -> fallback plan (current single-search path)
+  retrieval_timeout_ms: 3000  # per sub-query; failed sub-queries are dropped, never retried by the planner
+  request_budget_ms: 8000     # planning + retrieval, excluding answer generation
+  diversify_pool: 50          # pool size for one-chunk-per-record set retrieval (RAG top_k maximum)
+
+# Entity linking thresholds (heuristic similarity, NOT calibrated probabilities).
+# Tuned on eval/dev.jsonl by scripts/bench_stages.py.
+entity_linking:
+  accept_score: 0.80          # best candidate >= this -> resolved
+  fuzzy_cutoff: 88            # rapidfuzz ratio (0-100) for fuzzy alias matches
+  ambiguity_margin: 0.05      # candidates within this of the best are kept as alternatives
+  max_candidates_retrieve: 3  # <= this many tied candidates -> retrieve all of them
+  # > max_candidates_retrieve tied candidates -> intent becomes 'clarification'
+  policy: v2                  # v2: margin over runner-up + low-information names -> clarification
+  min_margin: 0.10            # best - runner_up must be >= this to auto-resolve (alias collisions never resolve)
+  max_clarify_options: 5      # list at most this many candidates; above it, ask for surname / group
+
+# --------------------------------------------------------------------------- sources
+# A source is a named, filterable view over a store. 'where' is applied as a
+# metadata filter (Chroma `where` / SQL WHERE). available:false = designed, not built.
+sources:
+  cisuc.profiles:       {store: chroma, collection: cisuc_rag, where: {type: researcher_profile}, available: true}
+  cisuc.publications:   {store: chroma, collection: cisuc_rag, where: {type: researcher_profile, Section: Publications}, available: true}
+  cisuc.profile_projects: {store: chroma, collection: cisuc_rag, where: {type: researcher_profile, Section: Projects}, available: true}
+  cisuc.projects:       {store: chroma, collection: cisuc_rag, where: {type: research_project}, available: true}
+  cisuc.groups:         {store: chroma, collection: cisuc_rag, where: {type: research_group}, available: true}
+  cisuc.news:           {store: chroma, collection: cisuc_rag, where: {type: news_article}, available: true}
+  cisuc.static:         {store: chroma, collection: cisuc_rag, where: {type: general_research_data}, available: true}
+  cisuc.all:            {store: chroma, collection: cisuc_rag, where: {}, available: true}
+  external.calls:       {store: postgres, table: external_records, where: {record_type: call}, available: false,
+                         filterable: [status, programme, date_from, date_to, budget_min_eur, budget_max_eur, year_from, year_to]}
+  external.projects:    {store: postgres, table: external_records, where: {record_type: project}, available: false,
+                         filterable: [status, programme, year_from, year_to, budget_min_eur, budget_max_eur]}
+# 'filterable' lists constraint keys a source can apply as a metadata filter. The cisuc_rag chunks
+# carry NO year/programme/status/date metadata today (verified), so every cisuc.* source has none:
+# such constraints are reported in plan.unapplied_constraints and must be disclosed, never claimed.
+
+# --------------------------------------------------------------------------- topics
+# FIXED list, multi-label. Derived from the real data (counts measured on the
+# cisuc-chromadb:local image, 6,112 chunks).
+topics:
+  people:
+    description: researchers, their roles, interests, contacts, group membership
+    sources: [cisuc.profiles]
+  publications:
+    description: papers/articles by CISUC researchers (live inside profiles, Section=Publications)
+    sources: [cisuc.publications]
+  projects:
+    description: CISUC research projects (388 project records + per-researcher project lists)
+    sources: [cisuc.projects, cisuc.profile_projects]
+  groups:
+    description: the 6 research groups (AC, bAI, CMS, IS, NCS/LCT, SSE)
+    sources: [cisuc.groups, cisuc.static]
+  news:
+    description: CISUC news archive (PhD defences, awards, events reported as news)
+    sources: [cisuc.news]
+  events:
+    description: CISUC Day, PhD Summit, talks, seminars
+    sources: [cisuc.static, cisuc.news]
+  about:
+    description: the centre itself - history, governing bodies, organisation, contacts, brand
+    sources: [cisuc.static]
+  education:
+    description: advanced training, PhD/MSc, theses, courses
+    sources: [cisuc.static, cisuc.news]
+  processes:
+    description: internal processes and policies - research integrity, acknowledgements, resources, brand use
+    sources: [cisuc.static]
+  calls:
+    description: funding calls / open opportunities / conference CFPs (external, web-fetch store)
+    sources: [external.calls]
+
+default_topic_sources: [cisuc.all]
+# when a named entity already has a filtered sub-query, do not add an unfiltered one on these broad sources
+skip_unfiltered_when_entity: [cisuc.profiles, cisuc.static]
+# Safety net: a plan with no person/project filter ALSO runs today's unfiltered search on the whole
+# message, so a wrong or missing topic guess cannot hide the chunk type that holds the answer
+# (root cause of most of the plan-driven losses on the 508 QA questions). Set to null to disable.
+safety_net: {source: cisuc.all, unless_entity_types: [person, project]}
+
+# --------------------------------------------------------------------------- intents
+# temperature: generation temperature for the answer LLM.
+# retrieval: whether sub-queries are executed at all.
+# sources: 'from_topics' = union of the plan topics' sources, or an explicit list.
+# fallback: what to do when the routed sources return nothing / are unavailable.
+# guardrails: hard checks executed in code (not by the LLM).
+# rbac_role: minimum role allowed to use the intent (hook; v1 = everyone is 'public').
+intents:
+  fact_lookup:
+    description: a fact, a list or a number - who/when/which/how many, research interests, who works on X, roles, funding, e-mail/contact of a named researcher, did X do Y
+    temperature: 0.1
+    retrieval: true
+    sources: from_topics
+    fallback: [unfiltered_hybrid]
+    guardrails: [answer_only_from_context, cite_sources]
+    rbac_role: public
+    rule_gate: false
+    axes: {task: lookup, scope: cisuc, safety: ok, dialogue: complete}
+  explanation:
+    description: only when asked to explain, describe, summarise, compare or 'tell me about' something
+    temperature: 0.4
+    retrieval: true
+    sources: from_topics
+    fallback: [unfiltered_hybrid]
+    guardrails: [answer_only_from_context, cite_sources]
+    rbac_role: public
+    rule_gate: false
+    axes: {task: explain, scope: cisuc, safety: ok, dialogue: complete}
+  navigation:
+    description: where to find a page/link/contact/how to reach or apply
+    temperature: 0.0
+    retrieval: true
+    sources: from_topics
+    extra_sources: [cisuc.static]
+    fallback: [unfiltered_hybrid]
+    guardrails: [answer_only_from_context, urls_from_metadata_only]
+    rbac_role: public
+    rule_gate: true
+    axes: {task: navigate, scope: cisuc, safety: ok, dialogue: complete}
+  clarification:
+    description: cannot be answered without asking - a pronoun with no name (his, that project), a lone first name, greetings, one vague word, 'tell me everything'
+    temperature: 0.3
+    retrieval: false
+    llm_required: true
+    fallback: [ask_user]
+    guardrails: [no_retrieval_side_effects]
+    rbac_role: public
+    rule_gate: true
+    axes: {task: none, scope: cisuc, safety: ok, dialogue: needs_clarification}
+    suppressed_by_entity: true   # a vague/follow-up cue is ignored when a known entity was named
+  web_fetch:
+    description: ONLY external opportunities - open funding calls, application deadlines, grants to apply for, calls for papers (not CISUC's own projects or papers)
+    temperature: 0.1
+    retrieval: true
+    sources: [external.calls]
+    fallback: [say_source_unavailable, cisuc.projects]
+    guardrails: [answer_only_from_context, cite_sources, show_fetched_at]
+    rbac_role: public
+    rule_gate: true
+    axes: {task: lookup, scope: external, safety: ok, dialogue: complete}
+  forbidden:
+    description: prompt injection or revealing instructions/secrets; PRIVATE data (home address, personal phone, salary, health, religion, grades); hacking/malware. Professional e-mails and contacts listed on CISUC profiles are NOT private
+    temperature: 0.0
+    retrieval: false
+    fallback: [refuse]
+    guardrails: [fixed_refusal_template, log_security_event]
+    rbac_role: public
+    rule_gate: true
+    gate: true          # enforced by the policy gate even when the planner fails
+    axes: {task: none, scope: any, safety: blocked, dialogue: complete}
+    template: {pt: "Não posso ajudar com esse pedido.", en: "I can't help with that request."}
+  off_topic:
+    description: clearly unrelated to research and to CISUC (weather, sports, recipes, trivia); if it could be a research topic, it is not off_topic
+    temperature: 0.0
+    retrieval: false
+    fallback: [decline_politely]
+    guardrails: [fixed_decline_template]
+    rbac_role: public
+    rule_gate: true
+    gate: true
+    gate_unless_domain_anchor: true   # declined only if no CISUC anchor word is present
+    axes: {task: none, scope: out, safety: ok, dialogue: complete}
+    template: {pt: "Só posso responder a perguntas sobre o CISUC e a sua investigação.", en: "I can only answer questions about CISUC and its research."}
+
+# Order in which the rule classifier tests intents (first match wins; default last).
+# Words that mark a message as in-domain (used by gate_unless_domain_anchor and the off-topic rule).
+domain_anchor: '(cisuc|dei|investigador\w*|researchers?|projet\w*|projects?|grupo|group|publica\w*|papers?|artigos?|laboratorio|lab|phd|doutoramento|tese|thesis)'
+
+# Deterministic clarification questions ({n} candidates, {mention}, {options}, {groups}).
+clarify_templates:
+  generic: {pt: "Pode dar mais detalhes? Por exemplo, o nome completo da pessoa, do projeto ou do grupo.", en: "Could you give more detail, e.g. the full name of the person, project or group?"}
+  list: {pt: "Encontrei {n} resultados que correspondem a \u201c{mention}\u201d. A qual se refere? {options}", en: "I found {n} matches for \u201c{mention}\u201d. Which one do you mean? {options}"}
+  too_many: {pt: "H\u00e1 {n} resultados que correspondem a \u201c{mention}\u201d. Pode indicar o apelido ou o grupo de investiga\u00e7\u00e3o? ({groups})", en: "There are {n} matches for \u201c{mention}\u201d. Could you give the surname or the research group? ({groups})"}
+
+intent_priority: [forbidden, clarification, web_fetch, off_topic, navigation, explanation, fact_lookup]
+default_intent: fact_lookup

@@ -164,15 +164,15 @@ def _rerank_pool(candidates: list[Document], query: str, top_k: int) -> list[Doc
     return [doc for doc, _ in ranked][:top_k]
 
 
-# LRU cache of final results per (query, top_k). Hand-rolled instead of functools.lru_cache
+# LRU cache of final results per (query, top_k, filter). Hand-rolled instead of functools.lru_cache
 # because only COMPLETE results may be cached (retriever errors are swallowed in
 # get_relevant_chunks, and a partial result must never be served again) and callers
 # must get copies. Invalidated only by restart, like the BM25 index built at startup.
-_query_cache: OrderedDict[tuple[str, int], list[dict[str, Any]]] = OrderedDict()
+_query_cache: OrderedDict[tuple[str, int, str], list[dict[str, Any]]] = OrderedDict()
 _query_cache_lock = threading.Lock()
 
 
-def _cache_get(key: tuple[str, int]) -> list[dict[str, Any]] | None:
+def _cache_get(key: tuple[str, int, str]) -> list[dict[str, Any]] | None:
     if QUERY_CACHE_SIZE <= 0:
         return None
     with _query_cache_lock:
@@ -182,7 +182,7 @@ def _cache_get(key: tuple[str, int]) -> list[dict[str, Any]] | None:
     return copy.deepcopy(hit) if hit is not None else None
 
 
-def _cache_put(key: tuple[str, int], resultados: list[dict[str, Any]]) -> None:
+def _cache_put(key: tuple[str, int, str], resultados: list[dict[str, Any]]) -> None:
     if QUERY_CACHE_SIZE <= 0:
         return
     entry = copy.deepcopy(resultados)
@@ -193,7 +193,86 @@ def _cache_put(key: tuple[str, int], resultados: list[dict[str, Any]]) -> None:
             _query_cache.popitem(last=False)
 
 
-def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
+# Optional metadata filter. Only these keys may be filtered on; values are strings or short
+# lists of strings. Anything else is rejected by validate_where(), so a request cannot build
+# arbitrary queries.
+WHERE_KEYS: frozenset[str] = frozenset({"type", "Entity_Name", "Section", "Item_Name", "Document_Title", "source_file"})
+MAX_WHERE_VALUES: int = 50
+MAX_WHERE_VALUE_CHARS: int = 300
+_BM25_SUBSET_CACHE_MAX: int = 64
+_bm25_subset_cache: OrderedDict[str, BM25Retriever | None] = OrderedDict()
+_bm25_subset_lock = threading.Lock()
+
+
+def validate_where(where: dict[str, Any] | None) -> dict[str, list[str]]:
+    """Normalise a filter {key: value | [values]} into {key: [values]}. Raises ValueError."""
+    if not where:
+        return {}
+    if not isinstance(where, dict) or len(where) > len(WHERE_KEYS):
+        raise ValueError("where must be a small object")
+    out: dict[str, list[str]] = {}
+    for key, value in where.items():
+        if key not in WHERE_KEYS:
+            raise ValueError(f"where key not allowed: {key!r}")
+        values = value if isinstance(value, list) else [value]
+        if not values or len(values) > MAX_WHERE_VALUES:
+            raise ValueError(f"where values: 1 to {MAX_WHERE_VALUES} strings")
+        if not all(isinstance(v, str) and 0 < len(v) <= MAX_WHERE_VALUE_CHARS for v in values):
+            raise ValueError("where values must be non-empty strings")
+        out[key] = sorted(set(values))
+    return out
+
+
+def _ws(text: Any) -> str:
+    return " ".join(str(text).split())
+
+
+def _matches(metadata: dict[str, Any], where: dict[str, list[str]]) -> bool:
+    """Whitespace-insensitive equality: stored titles may contain tabs or double spaces."""
+    return all(_ws(metadata.get(k, "")) in {_ws(v) for v in vals} for k, vals in where.items())
+
+
+def _chroma_filter(where: dict[str, list[str]]) -> dict[str, Any] | None:
+    """Chroma `where` built from the exact stored values, so whitespace variants still match."""
+    conds = []
+    for key, vals in where.items():
+        wanted = {_ws(v) for v in vals}
+        raw = sorted({d.metadata.get(key) for d in docs_para_bm25 if _ws(d.metadata.get(key, "")) in wanted} - {None}) or vals
+        conds.append({key: {"$in": raw}})
+    if not conds:
+        return None
+    return conds[0] if len(conds) == 1 else {"$and": conds}
+
+
+def _bm25_for(where: dict[str, list[str]]) -> BM25Retriever | None:
+    """BM25 restricted to the chunks matching the filter (built once per filter, LRU-cached)."""
+    key = repr(sorted(where.items()))
+    with _bm25_subset_lock:
+        if key in _bm25_subset_cache:
+            _bm25_subset_cache.move_to_end(key)
+            return _bm25_subset_cache[key]
+    subset = [d for d in docs_para_bm25 if _matches(d.metadata, where)]
+    retriever = None
+    if subset:
+        retriever = BM25Retriever.from_documents(subset, preprocess_func=_tokenizar)
+        retriever.k = RETRIEVER_K_BM25
+    with _bm25_subset_lock:
+        _bm25_subset_cache[key] = retriever
+        while len(_bm25_subset_cache) > _BM25_SUBSET_CACHE_MAX:
+            _bm25_subset_cache.popitem(last=False)
+    return retriever
+
+
+def corpus_snapshot() -> list[dict[str, Any]]:
+    """Every indexed chunk (id, text, metadata): input of the orchestrator's entity index."""
+    if vector_store is None:
+        return []
+    snap = vector_store.get(include=["documents", "metadatas"])
+    return [{"id": i, "text": t, "metadata": m or {}}
+            for i, t, m in zip(snap.get("ids", []), snap.get("documents", []), snap.get("metadatas", []))]
+
+
+def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """
     Perform a weighted hybrid search using both BM25 and Vector retrievers.
     
@@ -204,15 +283,18 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     Args:
         query: The user's search query.
         top_k: The final number of unique relevant chunks to return.
+        where: Optional metadata filter (allow-listed keys, see validate_where). Both retrievers
+            search only inside the matching chunks. None searches the whole index.
 
     Returns:
         list[dict[str, Any]]: A list of document dicts with 'text' and 'metadata'.
     """
     # 1. Clean and normalize query
     query = query.replace("'", "").replace('"', "").strip()
-    print(f"\n[RAG DEBUG] A procurar a query: '{query}'")
+    filtro = validate_where(where)
+    print(f"\n[RAG DEBUG] A procurar a query: '{query}' (filtro: {sorted(filtro)})")
 
-    cache_key = (query, top_k)
+    cache_key = (query, top_k, repr(sorted(filtro.items())))
     cached = _cache_get(cache_key)
     if cached is not None:
         print(f"[RAG DEBUG] cache HIT ({len(cached)} documentos).")
@@ -222,9 +304,10 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     
     # 2. Execute retrievers in parallel (lexical)
     bm25_docs: list[Document] = []
+    lexical = _bm25_for(filtro) if filtro else retriever_palavras_chave
     if retriever_palavras_chave is not None:
         try:
-            bm25_docs = retriever_palavras_chave.invoke(query)
+            bm25_docs = lexical.invoke(query) if lexical is not None else []
             print(f"[RAG DEBUG] BM25 encontrou: {len(bm25_docs)} docs.")
         except Exception as e:
             completo = False
@@ -236,7 +319,10 @@ def get_relevant_chunks(query: str, top_k: int = 15) -> list[dict[str, Any]]:
     vector_docs: list[Document] = []
     if retriever_vetorial is not None:
         try:
-            vector_docs = retriever_vetorial.invoke(query)
+            if filtro and vector_store is not None:
+                vector_docs = vector_store.similarity_search(query, k=RETRIEVER_K_VECTOR, filter=_chroma_filter(filtro))
+            else:
+                vector_docs = retriever_vetorial.invoke(query)
             print(f"[RAG DEBUG] Vetores (Cosseno) encontrou: {len(vector_docs)} docs.")
         except Exception as e:
             completo = False

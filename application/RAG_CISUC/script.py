@@ -13,7 +13,7 @@ from typing import Any, AsyncGenerator
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import retrieval
-from retrieval import get_relevant_chunks
+from retrieval import corpus_snapshot, get_relevant_chunks, validate_where
 
 # True only after the cross-encoder and the retrievers were exercised successfully.
 # Served by /health, which the container healthcheck (and so the Orchestrator start) waits on.
@@ -75,6 +75,9 @@ class QueryRequest(BaseModel):
     """
     query: str = Field(..., description="The search string to find relevant chunks for.")
     top_k: int = Field(default=15, description="Number of relevant documents to return.")
+    where: dict[str, str | list[str]] | None = Field(
+        default=None,
+        description="Optional metadata filter. Keys: type, Entity_Name, Section, Item_Name, Document_Title, source_file.")
 
 class QueryResponse(BaseModel):
     """
@@ -91,12 +94,22 @@ def query_docs(request: QueryRequest) -> dict[str, Any]:
     fused list of the most relevant content segments.
     """
     try:
-        results = get_relevant_chunks(request.query, request.top_k)
+        validate_where(request.where)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    try:
+        results = get_relevant_chunks(request.query, request.top_k, request.where)
         return {"results": results}
     except Exception as e:
         # Never answer 200 with an empty list on failure: callers would treat it as "no context".
         print(f"[ERRO] Erro ao processar a consulta: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/corpus", summary="Every indexed chunk (internal: input of the orchestrator's entity index).")
+def corpus() -> dict[str, Any]:
+    if not ready:
+        raise HTTPException(status_code=503, detail="RAG not ready")
+    return {"chunks": corpus_snapshot()}
 
 @app.get("/health", summary="Readiness: 200 only after the reranker and retrievers are warmed up.")
 def health() -> dict[str, str]:

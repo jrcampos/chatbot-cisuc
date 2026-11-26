@@ -95,3 +95,12 @@ Thumbs.db
 CLAUDE.md
 # External sources: local working files (HTTP cache, documents, run checkpoints)
 /external_sources/output/
+
+CLAUDE.md
+# Query understanding: generated data (chunk dump, gazetteer, embedding caches) and bulky raw
+# evaluation dumps. All regenerable; see query_understanding/README.md.
+/query_understanding/data/
+/query_understanding/results/**/*.jsonl
+/query_understanding/results/qa_eval/scored.json
+/query_understanding/results/qa_eval/blind_grading_30*
+/query_understanding/results/raw/

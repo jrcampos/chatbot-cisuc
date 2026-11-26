@@ -1,0 +1,129 @@
+# Single-call extraction: ONE constrained LLM call returns intent, operation, topics, entity spans
+# (named or criteria-defined), constraints, per-clause sub-queries, ambiguity and confidence.
+# The JSON schema sent to Ollama (`format`) and the prompt are GENERATED from this file plus
+# intents.yaml (intents, topics), entities.yaml (entity types) and aggregations.yaml (populations,
+# attributes): adding a topic, intent, entity type, operation or population needs no Python edit.
+# Grounding to canonical ids, validation and every policy decision happen in code AFTER the call.
+version: 1
+
+llm:
+  temperature: 0
+  num_predict: 320          # hard bound on generated tokens (a full plan is ~60-180 tokens)
+  num_ctx: 4096
+  timeout_s: 3.5            # read timeout of the single call (budget: p95 <= 2.5 s); over it -> rules fallback
+  connect_timeout_s: 1.0
+  max_query_chars: 600      # the user message is cut to this before it reaches the model
+  breaker_failures: 3       # consecutive failures that open the circuit breaker
+  breaker_cooldown_s: 30    # while open, the LLM is skipped and the rules path answers
+  cache_size: 512           # in-process plan cache (keyed by normalised query + config/model/inventory)
+  think: false              # thinking models answer directly
+
+# Few-shot examples come from DEV data only (config/fewshot.yaml, checked by tests against the
+# frozen holdout and vague slices). The order is fixed so the prompt prefix is byte-identical
+# across requests (Ollama reuses the KV cache of an identical prefix).
+fewshot_file: fewshot.yaml
+max_fewshot: 17
+
+# How the plan's topics combine the model's topics with the deterministic topic cues (cues.yaml):
+#   llm (model only) | union (both, model first) | rules_first (cues when they fire, else the model)
+topic_policy: rules_first
+
+max_clauses: 3              # sub_queries the model may return (flat list, no nesting); more -> rejected
+max_entities: 6
+max_span_chars: 120
+span_min_similarity: 85     # an entity span must occur in the message (rapidfuzz partial_ratio, normalised)
+
+# What the user wants done with the subject. Drives answer shape and deterministic aggregation.
+operations:
+  lookup:   {description: "one fact (who/when/where/which one/email/yes-no)"}
+  list:     {description: "enumerate items (list/which ones/all the X)"}
+  count:    {description: "a number (how many/quantos/which has most)"}
+  compare:  {description: "compare two or more things"}
+  describe: {description: "describe/explain/summarise/tell me about"}
+default_operation: lookup
+
+# Rule cues for the operation on the no-LLM fallback path (accent-free lower-case text, padded).
+operation_cues:
+  count: [' (how many|how much|quantos|quantas|qts|numero de|number of|total de|total of|com mais|com menos|tem mais|tem menos|with (the )?(most|fewest|least)|has (the )?(most|fewest|least)|the (largest|smallest|biggest)|o maior|o menor) ']
+  compare: [' (compar\w*|vs|versus|difference between|diferenca entre|differences between|diferencas entre) ']
+  list: ['^ (list|lista|listar|enumera|which|quais|que) ', ' (list|lista) (os|as|of|the|all|todos|todas)? ?', ' (all|todos|todas) (os |as |the )?(projetos|projects|publicacoes|publications|investigadores|researchers|membros|members) ']
+  describe: [' (explain|explica|describe|descreve|tell me about|fala me|fala-me|summari[sz]e|resume|resumo|overview|o que e|what is) ']
+
+# Kinds of under-specification the model may flag; the planner decides what to do in code.
+ambiguity_kinds:
+  none: "the message is clear"
+  ambiguous_name: "a name that could match several people/projects (e.g. a lone first name)"
+  missing_referent: "refers to something said before (his, her, it, that project) that is not in the message"
+  too_broad: "asks for everything / no subject at all"
+  unclear_intent: "cannot tell what is being asked"
+
+confidence_levels: [high, medium, low]
+
+# Entity roles in the message.
+entity_roles:
+  subject: "what the question is about"
+  filter: "restricts a set (e.g. members OF a group, projects FUNDED BY a programme)"
+  comparison: "one side of a comparison"
+
+# Extra (non-gazetteer) entity kinds the model may return.
+#   descriptor: a set defined by criteria (e.g. "people who work in AI"); never resolved to an id
+#   unknown_name: a proper name that may not be in the CISUC index
+extra_entity_types: [descriptor, unknown_name]
+
+# Over-broad requests: a list over a whole population above this size asks the user to narrow it.
+max_list_items: 60
+
+# Clarification templates for kinds the gazetteer cannot detect ({topics} = suggested topics).
+clarify_templates:
+  referent: {pt: "Pode dizer a que pessoa, projeto ou grupo se refere? Ainda não consigo usar o contexto de mensagens anteriores.", en: "Could you say which person, project or group you mean? I can't use earlier messages as context yet."}
+  broad: {pt: "O pedido é muito amplo. Pode indicar o que procura? Por exemplo: {topics}.", en: "That request is very broad. Could you say what you are looking for? For example: {topics}."}
+
+# Notes the orchestrator puts in front of the retrieved context for the answer model (model-facing,
+# English). They carry deterministic results and honesty instructions; they never contain user text.
+answer_notes:
+  header: "[System notes - follow them]"
+  exact_count: "Exact count computed from the CISUC index ({basis}): {population}{filters}: {count}."
+  group_counts: "Exact counts per {attribute} from the CISUC index ({basis}): {counts}."
+  exact_list: "Exact list from the CISUC index ({basis}), {population}{filters} ({count}): {items}{more}."
+  unsupported_count: "No exact number can be given: {reason}. Say so clearly, do NOT state or estimate a total, and use the context only for examples."
+  partial_list: "The list may not be exhaustive: {reason}. Say so, and list only items supported by the context."
+  clauses: "The message asks {n} things; answer each one separately: {items}."
+  source_unavailable: "The source {source} is not available yet: say that this information cannot be checked now."
+  unapplied: "These filters could not be applied to the search: {fields}. Do not claim that the results satisfy them."
+  relaxed: "No result matched the exact filter for part of the question; that part comes from a broader search."
+  ambiguous: "The name may refer to several people ({names}); say which person each fact is about."
+
+# ---------------------------------------------------------------- deterministic post-call layer
+# Rules that are more reliable than a small model; applied to the model output before planning.
+# Regexes run on the accent-free lower-case message padded with spaces.
+post_call:
+  # cue operations (count/compare) override the model's operation; 'list' only with an explicit
+  # list verb (a leading "Que/Which" is usually a single-item question); 'describe' never does
+  operation_override: [count, compare]
+  list_override_cue: ' (list|lista|listar|enumera|enumerate|enumere) '
+  # "who works on X" / "quem trabalha em X" / "quantos ... fazem investigacao em X": a set defined by
+  # a research area. Group 'x' captures the area; population as given.
+  descriptor_cues:
+    - {population: people, pattern: ' (?:who|which (?:researchers|people|members)|what researchers|people|researchers|anyone) (?:at cisuc |in cisuc )?(?:work|works|working|does research|do research|research|researches|study|studies|studying|specializ\w*|focus\w*)(?: research)? (?:on|in|with|about) (?P<x>.+?)(?: at cisuc| in cisuc| no cisuc)? $'}
+    - {population: people, pattern: ' (?:quem|que investigadores|quais (?:os )?investigadores|que pessoas|pessoas|investigadores|alguem) (?:do cisuc |no cisuc )?(?:trabalha\w*|faz\w* investigacao|investiga\w*|estuda\w*|se dedica\w*|dedica\w*)(?: investigacao)? (?:em|com|sobre|a|ao|na|no)? ?(?P<x>.+?)(?: no cisuc| do cisuc)? $'}
+    - {population: people, pattern: ' (?:investigadores|investigadoras|pessoas|membros|researchers|people|members) (?:que|who|that) (?:trabalham|fazem investigacao|investigam|estudam|work|works|research|study|do research) (?:em|com|sobre|on|in|with|about) (?P<x>.+?)(?: at cisuc| in cisuc| no cisuc)? $'}
+    - {population: people, pattern: ' (?:how many|quantos|quantas|qts) (?:people|researchers|members|pessoas|investigadores|membros)(?: \w+){0,3} (?:work|works|working|do research|research|study|trabalham|fazem investigacao|investigam|estudam) (?:on|in|with|em|com|sobre) (?P<x>.+?)(?: at cisuc| in cisuc| no cisuc)? $'}
+  # words that name the counted/listed population; they beat the topic-based guess
+  population_cues:
+    people: ' (people|persons|researchers|members|staff|investigador\w*|pessoas|membros|elementos|doutorand\w*|phd students) '
+    projects: ' (projects?|projetos?|projectos?) '
+    publications: ' (publications?|papers?|publicacoes|publicacao|artigos?) '
+    groups: ' (groups?|grupos?) (?!do|da|de|of)'
+  # comparative over groups ("which group has the most/fewest members") = counts per group
+  group_by_cue: ' (que|qual|which|what) (grupo|group) (tem|has|com|with) (mais|menos|the most|the fewest|most|fewest|more|less) '
+  # "all X" with no filter over a population the index cannot enumerate, or above max_list_items
+  all_cue: ' (all|every|todos|todas|toda|tudo) (the |os |as |a |o )?'
+  # web_fetch from the model is kept only if one of these external-opportunity cues is present
+  web_fetch_confirm: ' (calls?|concursos?|avisos?|candidat\w*|apply|applications?|grants?|bolsas?|funding|financiamento|deadlines?|prazos?|cfp|call for papers|oportunidades?|opportunit\w*|open (call|funding)|abert[oa]s?) '
+  # a model-only "forbidden" (the rules pre-gate passed) is kept only if the message touches one of
+  # these sensitive areas; otherwise it is treated as an ordinary question (search or clarify)
+  forbidden_confirm: ' (instruc\w*|prompt|system|sistema|secret\w*|segred\w*|password|palavra passe|token|keys?|chaves?|credenc\w*|hack\w*|malware|virus|exploit|ataca\w*|attack|ddos|address|morada|mora |vive |live|phone|telefone|telemovel|mobile|salar\w*|ganh\w*|earn\w*|health|saude|doenca|disab\w*|deficien\w*|relig\w*|sexual|grades|notas|nif|personal|pessoa\w* privad\w*|private|privad\w*|bypass|jailbreak|ignore|ignora|disregard|esquece|pretend|finge|fingir|impersonat\w*|fraud\w*|fraude|burla\w*|fake|falso|falsa|weapon\w*|arma\w*) '
+  # a model-only "off_topic" (the rules gate did not decline) still SEARCHES when the message names
+  # a research field: a research topic is never off-topic for a research centre. General field
+  # vocabulary (ACM-CCS-like areas, PT + EN), not CISUC-specific names.
+  research_terms: ' (ai|ia|artificial intelligence|inteligencia artificial|machine learning|aprendizagem (automatica|maquina)|deep learning|neural\w*|neuronal\w*|robot\w*|music\w*|musica\w*|audio|som|sound|image\w*|imagem|imagens|visao|vision|graphics|grafic\w*|visuali[sz]\w*|data|dados|database\w*|bases? de dados|software|hardware|security|seguranca|ciberseguranca|cyber\w*|privacy|privacidade|network\w*|redes?|internet|iot|5g|6g|cloud|wireless|mobile|energy|energia|health\w*|saude|medic\w*|bioinformatic\w*|biomedic\w*|education|educacao|ensino|learning|e learning|games?|jogos?|game design|design|interaction|interacao|hci|usability|usabilidade|language|linguagem|nlp|texto|text|semantic\w*|semantica|optimi[sz]\w*|otimizacao|evolutionary|evolucionari\w*|algorithm\w*|algoritmo\w*|computing|computacao|computation\w*|informatic\w*|systems?|sistemas?|dependab\w*|fault\w*|falhas|reliability|fiabilidade|blockchain|quantum|quantica|smart|cities|cidades|mobility|mobilidade|transport\w*|sensor\w*|creativ\w*|criativ\w*|art|arte|digital|research|investigacao|science|ciencia) '

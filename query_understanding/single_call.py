@@ -327,6 +327,10 @@ class SingleCallPlanner:
         for sq in ext["sub_queries"]:
             if sq["intent"] == "web_fetch" and not re.search(pc["web_fetch_confirm"], f" {normalize(sq['text'])} "):
                 sq["intent"] = self._retrieval_intent(sq["operation"])
+        # 4a. a navigation cue (where to find / link / contact / how to join) beats lookup or explanation
+        if ext["intent"] in ("fact_lookup", "explanation") and rules.intent_matches(q, self.cfg).get("navigation", 0):
+            ext["intent"] = "navigation"
+            notes.append("navigation_from_cues")
         # 4. a rule-gate intent (navigation / web_fetch cue) beats an unexplained model clarification
         if ext["intent"] == "clarification" and ext["ambiguity"] == "none":
             m = rules.intent_matches(q, self.cfg)

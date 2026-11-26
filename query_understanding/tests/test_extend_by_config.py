@@ -147,6 +147,9 @@ def test_new_topic_reaches_the_single_call_schema_and_prompt_and_routes(ext_cfg)
     and a model answer using it is routed to the topic's source."""
     from query_understanding.extraction import extraction_schema, system_prompt
     from query_understanding.single_call import SingleCallPlanner
+    ext_cfg["extraction"]["contract"] = "v1"
+    for key in ("_extraction_validator", "_internal_validator"):
+        ext_cfg.pop(key, None)
     schema = extraction_schema(ext_cfg)
     assert "facilities" in schema["properties"]["topics"]["items"]["enum"]
     assert "feedback" in schema["properties"]["intent"]["enum"]
@@ -169,3 +172,15 @@ def test_new_topic_reaches_the_single_call_schema_and_prompt_and_routes(ext_cfg)
     validate_plan(p, ext_cfg)
     assert p["extractor"]["mode"] == "llm" and "facilities" in p["topics"]
     assert [e["id"] for e in p["entities"]] == ["lab:42"] and p["sub_queries"][0]["source"] == "cisuc.labs"
+
+
+def test_new_topic_becomes_a_domain_of_the_merged_contract(ext_cfg):
+    """With the merged contract a new CISUC topic is a domain the model can route to."""
+    from query_understanding.extraction import extraction_schema, system_prompt
+    ext_cfg["extraction"]["contract"] = "merged"
+    for key in ("_extraction_validator", "_internal_validator"):
+        ext_cfg.pop(key, None)
+    schema = extraction_schema(ext_cfg)
+    assert "facilities" in schema["properties"]["domain"]["enum"]
+    assert "lab" in schema["properties"]["entities"]["items"]["properties"]["type"]["enum"]
+    assert "facilities = laboratories and equipment" in system_prompt(ext_cfg)

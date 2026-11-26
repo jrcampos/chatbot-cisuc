@@ -127,7 +127,7 @@ def make_server(models: list[str], user: str | None = None, password: str | None
                 time.sleep(delay_s)
                 q = body["messages"][-1]["content"]
                 calls.append(body)
-                if "sub_queries" in json.dumps(body.get("format", {})):
+                if any(k in json.dumps(body.get("format", {})) for k in ("sub_queries", "\"clauses\"")):
                     return self._single_call(q)
                 if not body.get("format"):
                     # free-text generation: answer with the first context line (or abstain)

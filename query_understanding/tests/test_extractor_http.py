@@ -4,7 +4,8 @@ import json
 import pytest
 
 from query_understanding.config import load_config
-from query_understanding.extraction import build_messages, extraction_schema
+from query_understanding.contract import to_merged
+from query_understanding.extraction import build_messages, extraction_schema, merged
 from query_understanding.extractor import ExtractorError, OllamaExtractor
 from query_understanding.ollama_stub import make_server, serve_in_thread
 
@@ -15,7 +16,11 @@ PW = "S3cr3t-pw"
 
 @pytest.fixture()
 def stub():
-    script = {"Quem é o Marco Vieira?": ext(entities=[ent("Marco Vieira")], topics=["people"])}
+    out = ext(entities=[ent("Marco Vieira")], topics=["people"])
+    cfg = load_config()
+    if merged(cfg):
+        out = to_merged(out, cfg)       # the stub answers in the configured contract
+    script = {"Quem é o Marco Vieira?": out}
     srv = make_server(["llama3.1:8b"], user="u", password=PW, script=lambda m: script.get(m))
     serve_in_thread(srv)
     yield srv

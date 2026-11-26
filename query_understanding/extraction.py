@@ -19,6 +19,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from .contract import from_merged, merged_prompt, merged_schema, to_merged, validate_merged
 from .plan import json_depth
 
 MAX_RAW_BYTES = 8192
@@ -47,8 +48,20 @@ def _constraint_props(cfg: dict[str, Any]) -> dict[str, Any]:
     return props
 
 
+def merged(cfg: dict[str, Any]) -> bool:
+    """True when the model answers in the merged route/domain/entities contract (contract.py)."""
+    return cfg["extraction"].get("contract", "v1") == "merged"
+
+
 def extraction_schema(cfg: dict[str, Any]) -> dict[str, Any]:
     """JSON schema for the model output (also sent to Ollama as ``format``)."""
+    if merged(cfg):
+        return merged_schema(cfg, _constraint_props(cfg))
+    return internal_schema(cfg)
+
+
+def internal_schema(cfg: dict[str, Any]) -> dict[str, Any]:
+    """JSON schema of the internal extraction (the v1 contract and the few-shot file)."""
     ex = cfg["extraction"]
     agg = cfg["aggregations"]
     intents, topics = list(cfg["intents"]), list(cfg["topics"])
@@ -101,6 +114,8 @@ def extraction_schema(cfg: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- prompt
 def system_prompt(cfg: dict[str, Any]) -> str:
     """Short, generated system prompt. Kept stable so the prefix is cacheable."""
+    if merged(cfg):
+        return merged_prompt(cfg)
     ex, agg = cfg["extraction"], cfg["aggregations"]
     lines = [
         ("You analyse ONE message sent to the CISUC research-centre chatbot (University of Coimbra). "
@@ -138,25 +153,38 @@ def build_messages(cfg: dict[str, Any], query: str) -> list[dict[str, str]]:
     msgs = [{"role": "system", "content": system_prompt(cfg)}]
     for shot in cfg["_fewshot"][: int(ex["max_fewshot"])]:
         msgs.append({"role": "user", "content": _user_turn(shot["query"])})
-        msgs.append({"role": "assistant", "content": json.dumps(shot["output"], ensure_ascii=False,
-                                                                separators=(",", ":"))})
+        out = to_merged(shot["output"], cfg) if merged(cfg) else shot["output"]
+        msgs.append({"role": "assistant", "content": json.dumps(out, ensure_ascii=False, separators=(",", ":"))})
     msgs.append({"role": "user", "content": _user_turn(query[: int(ex["llm"]["max_query_chars"])])})
     return msgs
 
 
 # --------------------------------------------------------------------------- parsing
-def _validator(cfg: dict[str, Any]) -> Draft202012Validator:
-    if "_extraction_validator" not in cfg:
-        cfg["_extraction_validator"] = Draft202012Validator(extraction_schema(cfg))
-    return cfg["_extraction_validator"]
+def _validator(cfg: dict[str, Any], internal: bool = False) -> Draft202012Validator:
+    key = "_internal_validator" if internal else "_extraction_validator"
+    if key not in cfg:
+        cfg[key] = Draft202012Validator(internal_schema(cfg) if internal else extraction_schema(cfg))
+    return cfg[key]
 
 
-def validate_extraction(obj: Any, cfg: dict[str, Any]) -> dict[str, Any]:
+def validate_extraction(obj: Any, cfg: dict[str, Any], internal: bool = False) -> dict[str, Any]:
+    """Validate model output; with the merged contract, also convert it to the internal extraction."""
     if not isinstance(obj, dict):
         raise ExtractionError("extraction must be a JSON object")
     if json_depth(obj) > 6:
         raise ExtractionError("extraction too deep")
-    errors = sorted(_validator(cfg).iter_errors(obj), key=lambda e: list(e.path))
+    if merged(cfg) and not internal:
+        errors = sorted(_validator(cfg).iter_errors(obj), key=lambda e: list(e.path))
+        if errors:
+            e = errors[0]
+            raise ExtractionError(f"schema: {'/'.join(str(p) for p in e.path) or '<root>'}: {e.message[:160]}")
+        try:
+            validate_merged(obj)
+        except ValueError as exc:
+            raise ExtractionError(str(exc)) from None
+        return validate_extraction(from_merged(obj, cfg), cfg, internal=True)
+    errors = sorted(_validator(cfg, internal=True).iter_errors(
+        {k: v for k, v in obj.items() if k != "_merged"}), key=lambda e: list(e.path))
     if errors:
         e = errors[0]
         where = "/".join(str(p) for p in e.path) or "<root>"
@@ -195,7 +223,9 @@ def check_fewshot(cfg: dict[str, Any], examples: list[dict[str, Any]]) -> list[d
         if not str(ex["source"]).startswith(("dev:", "dev-composed")):
             raise ConfigError(f"fewshot.yaml: example {i}: source must be dev:<id> or dev-composed")
         try:
-            validate_extraction(copy.deepcopy(ex["output"]), cfg)
+            validate_extraction(copy.deepcopy(ex["output"]), cfg, internal=True)
+            if merged(cfg):
+                validate_extraction(to_merged(ex["output"], cfg), cfg)
         except ExtractionError as exc:
             raise ConfigError(f"fewshot.yaml: example {i} ({ex['query'][:40]!r}): {exc}") from None
         out.append(ex)

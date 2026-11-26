@@ -6,6 +6,16 @@
 # Grounding to canonical ids, validation and every policy decision happen in code AFTER the call.
 version: 1
 
+# Output contract of the model call:
+#   merged = route -> domain -> (topics) -> entities, plus gate and operation (contract.py); converted to
+#            the internal extraction after validation, so the planner is the same for both contracts
+#   v1     = intent, operation, topics, entity spans (the internal extraction itself)
+contract: merged
+
+# Capabilities of each web_fetch domain, selected by the model's `topics` (merged contract only).
+web_fetch_topics:
+  calls: [eligibility, funding, deadlines, how_to_apply, status, scope, documents]
+
 llm:
   temperature: 0
   num_predict: 320          # hard bound on generated tokens (a full plan is ~60-180 tokens)

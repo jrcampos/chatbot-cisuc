@@ -143,7 +143,8 @@ class QueryUnderstanding:
             return None
 
     def compile(self, plan: dict[str, Any], calls_enabled: bool) -> StructuredPlan:
-        assert self.store is not None
+        if self.store is None:
+            raise RuntimeError("entity index not loaded")
         return compile_plan(plan, self.store, self.s.budget, calls_enabled=calls_enabled)
 
     def direct_answer(self, plan: dict[str, Any]) -> str | None:

@@ -235,7 +235,8 @@ def _por_entidade(resultados: list[dict[str, Any]], limite: int) -> list[dict[st
 
 def preparar_qu(pergunta: str) -> Preparacao | None:
     """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path."""
-    assert qu is not None
+    if qu is None:
+        return None
     inicio = time.perf_counter()
     plano = qu.plan(pergunta)
     if plano is None:

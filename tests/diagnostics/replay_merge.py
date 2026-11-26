@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import csv
 import os
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -47,40 +48,45 @@ def intercalar(listas: list[list[str]], k: int) -> list[str]:
     return saida[:k]
 
 
-def atual(listas, _scores, k):
+# Every rule is called as regra(listas, scores, k, entidade): `entidade` maps chunk id -> what the chunk is about
+# (see chave_entidade); only the diversity rules use it.
+
+def chave_entidade(ref: dict[str, Any]) -> str:
+    """What a chunk is about, as gold.py sees it: the group's file for a group (its Entity_Name is only a section),
+    else the Entity_Name (or the 'About: X' header of the text). Not source_file: all researchers share one file."""
+    if ref.get("tipo") == "research_group":
+        return ref.get("source_file", "")
+    cabecalho = re.search(r"About:\s*([^\]|]+)", ref.get("texto", ""))
+    return gold.norm(ref.get("entidade") or (cabecalho.group(1) if cabecalho else ref.get("id", "")))
+
+def atual(listas, _scores, k, _entidade=None):
     return intercalar([listas[0], intercalar(listas[1:], k)], k)
 
 
-def plano(listas, _scores, k):
+def plano(listas, _scores, k, _entidade=None):
     """Every query on the same footing: the question has 1/(n+1) of the slots, not half."""
     return intercalar(listas, k)
 
 
-def so_pergunta(listas, _scores, k):
+def so_pergunta(listas, _scores, k, _entidade=None):
     return listas[0][:k]
 
 
-def so_alvos(listas, _scores, k):
+def so_alvos(listas, _scores, k, _entidade=None):
     return intercalar(listas[1:], k)
 
 
-def rrf_consultas(peso_pergunta: float = 1.0, c: int = 60) -> Callable:
-    """Reciprocal rank fusion ACROSS queries: a chunk several queries return beats one a single query ranks high."""
-    def regra(listas, _scores, k):
-        pontos: dict[str, float] = defaultdict(float)
-        for q, lista in enumerate(listas):
-            for rank, id_ in enumerate(lista, 1):
-                pontos[id_] += (peso_pergunta if q == 0 else 1.0) / (c + rank)
-        return sorted(pontos, key=lambda i: -pontos[i])[:k]
-    return regra
+def rrf_consultas(listas, _scores, k, _entidade=None, c: int = 60):
+    """Reciprocal rank fusion ACROSS queries: a chunk several queries return beats one a single query ranks high.
+    (Weighting the question more is pointless with c=60: from weight 2 on it is just `so_pergunta`.)"""
+    pontos: dict[str, float] = defaultdict(float)
+    for lista in listas:
+        for rank, id_ in enumerate(lista, 1):
+            pontos[id_] += 1.0 / (c + rank)
+    return sorted(pontos, key=lambda i: -pontos[i])[:k]
 
 
-def rrf_meia(listas, scores, k):
-    """Same, but the question weighs as much as all keyword queries together (mirrors 'half the slots')."""
-    return rrf_consultas(max(1.0, len(listas) - 1.0))(listas, scores, k)
-
-
-def ce_global(listas, scores, k):
+def ce_global(listas, scores, k, _entidade=None):
     """Union sorted by cross-encoder logit across queries (logits are not comparable between queries)."""
     melhor: dict[str, float] = {}
     for lista in listas:
@@ -89,16 +95,37 @@ def ce_global(listas, scores, k):
     return sorted(melhor, key=lambda i: -melhor[i])[:k]
 
 
+def com_limite_por_entidade(maximo: int) -> Callable:
+    """The current merge order, but at most `maximo` chunks of the same entity come first; the chunks over the
+    limit only fill the k slots when too few other entities exist (so the context is never shorter)."""
+    def regra(listas, _scores, k, entidade=None):
+        entidade = entidade or {}
+        ordem = intercalar([listas[0], intercalar(listas[1:], 10**6)], 10**6)
+        contagem: dict[str, int] = defaultdict(int)
+        dentro, fora = [], []
+        for id_ in ordem:
+            chave = entidade.get(id_, id_)
+            if contagem[chave] < maximo:
+                contagem[chave] += 1
+                dentro.append(id_)
+            else:
+                fora.append(id_)
+        return (dentro + fora)[:k]
+    return regra
+
+
 REGRAS: dict[str, Callable] = {
-    "atual": atual, "plano": plano, "rrf_consultas": rrf_consultas(), "rrf_meia": rrf_meia,
-    "ce_global": ce_global, "so_pergunta": so_pergunta, "so_alvos": so_alvos,
+    "atual": atual, "plano": plano, "rrf_consultas": rrf_consultas, "ce_global": ce_global,
+    "so_pergunta": so_pergunta, "so_alvos": so_alvos,
+    "max1": com_limite_por_entidade(1), "max2": com_limite_por_entidade(2), "max3": com_limite_por_entidade(3),
 }
 DESCRICAO = {"atual": "orquestrador atual", "plano": "round-robin simples (a pergunta sem metade)",
-             "rrf_consultas": "RRF entre consultas, pesos iguais", "rrf_meia": "RRF entre consultas, pergunta pesa metade",
+             "rrf_consultas": "RRF entre consultas, pesos iguais",
              "ce_global": "ordenar por logit do cross-encoder (não comparável)", "so_pergunta": "só a pergunta inteira",
-             "so_alvos": "só os alvos"}
+             "so_alvos": "só os alvos", "max1": "ordem atual, no máx. 1 chunk por entidade",
+             "max2": "ordem atual, no máx. 2 chunks por entidade", "max3": "ordem atual, no máx. 3 chunks por entidade"}
 # (rule, K) pairs of the report; K = 15 is the real context size, the others show what more room would buy.
-CASOS = [(nome, 15) for nome in REGRAS] + [(n, k) for n in ("atual", "rrf_meia") for k in (20, 25, 30)]
+CASOS = [(nome, 15) for nome in REGRAS] + [(n, k) for n in ("atual", "max2") for k in (20, 25, 30)]
 
 
 # ---------------------------------------------------------------- per question
@@ -131,7 +158,7 @@ def avaliar(rec: dict[str, Any], golds: list[dict[str, str]], por_chave: dict, n
     listas, scores = listas_da_pergunta(diag, max(k, TOP_K_REAL))
     if k <= TOP_K_REAL:  # the real run only had each query's top 15
         listas = [lista[:TOP_K_REAL] for lista in listas]
-    ids = REGRAS[nome](listas, scores, k)
+    ids = REGRAS[nome](listas, scores, k, {i: chave_entidade(ref) for i, ref in refs.items()})
     ents = [(g, por_chave[(g["tipo"], g["nome"])]) for g in golds]
     achadas = [any(at.chunk_ok(e, refs[i], "estrito") for i in ids) for _, e in ents]
     nos5 = [any(at.chunk_ok(e, refs[i], "estrito") for i in ids[:5]) for _, e in ents]

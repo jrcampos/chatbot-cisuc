@@ -274,7 +274,7 @@ class TestReplay:
 
         assert achadas("atual", 4) == {"Ana Silva": True, "SRS: Semantic Reuse System": False}
         # h is returned by two queries (question rank 4, keyword A rank 3): the fusion adds both contributions
-        assert achadas("rrf_meia", 4) == {"Ana Silva": True, "SRS: Semantic Reuse System": True}
+        assert achadas("rrf_consultas", 4) == {"Ana Silva": True, "SRS: Semantic Reuse System": True}
         assert achadas("atual", 15) == {"Ana Silva": True, "SRS: Semantic Reuse System": True}
 
     def test_only_question_and_only_keywords_rules(self):
@@ -282,13 +282,25 @@ class TestReplay:
         assert replay_merge.so_pergunta(listas, {}, 1) == ["q1"]
         assert replay_merge.so_alvos(listas, {}, 3) == ["a1", "b1", "a2"]
 
+    def test_entity_limit_moves_repeated_chunks_behind_other_entities_but_still_fills_the_slots(self):
+        listas = [["x1", "x2", "y1"], ["x3", "z1"]]
+        entidade = {"x1": "X", "x2": "X", "x3": "X", "y1": "Y", "z1": "Z"}
+        # the current order is x1 x3 x2 z1 y1; with at most 1 chunk per entity X keeps only x1 in front
+        assert replay_merge.com_limite_por_entidade(1)(listas, {}, 3, entidade) == ["x1", "z1", "y1"]
+        assert replay_merge.com_limite_por_entidade(1)(listas, {}, 4, entidade) == ["x1", "z1", "y1", "x3"]
+        assert replay_merge.com_limite_por_entidade(9)(listas, {}, 5, entidade) == ["x1", "x3", "x2", "z1", "y1"]
+
+    def test_chunk_entity_key_is_the_name_for_people_and_the_file_for_groups(self):
+        assert replay_merge.chave_entidade({"tipo": "researcher_profile", "entidade": "Ana Silva", "source_file": "enriched_api-users.md"}) == "ana silva"
+        assert replay_merge.chave_entidade({"tipo": "research_group", "entidade": "Overview", "source_file": "p/enriched_sse.md"}) == "p/enriched_sse.md"
+
     def test_main_writes_the_replay_report(self, tmp_path, corpus_path, monkeypatch):
         (tmp_path / "traces.jsonl").write_text(json.dumps(registo_duas_consultas()) + "\n", encoding="utf-8")
         monkeypatch.setenv("DIAG_OUT_DIR", str(tmp_path))
         monkeypatch.setenv("DIAG_CORPUS_FILE", str(corpus_path))
         assert replay_merge.main() == 0
         texto = (tmp_path / "replay_merge.md").read_text(encoding="utf-8")
-        assert "1/1" in texto and "rrf_meia" in texto and "Tecto" in texto
+        assert "1/1" in texto and "max1" in texto and "Tecto" in texto
         assert (tmp_path / "replay_merge.csv").exists()
 
 

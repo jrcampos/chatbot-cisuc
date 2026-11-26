@@ -168,11 +168,11 @@ def _rerank_pool(candidates: list[Document], query: str, top_k: int) -> list[Doc
 # because only COMPLETE results may be cached (retriever errors are swallowed in
 # get_relevant_chunks, and a partial result must never be served again) and callers
 # must get copies. Invalidated only by restart, like the BM25 index built at startup.
-_query_cache: OrderedDict[tuple[str, int, str], list[dict[str, Any]]] = OrderedDict()
+_query_cache: OrderedDict[tuple[Any, ...], list[dict[str, Any]]] = OrderedDict()
 _query_cache_lock = threading.Lock()
 
 
-def _cache_get(key: tuple[str, int, str]) -> list[dict[str, Any]] | None:
+def _cache_get(key: tuple[Any, ...]) -> list[dict[str, Any]] | None:
     if QUERY_CACHE_SIZE <= 0:
         return None
     with _query_cache_lock:
@@ -182,7 +182,7 @@ def _cache_get(key: tuple[str, int, str]) -> list[dict[str, Any]] | None:
     return copy.deepcopy(hit) if hit is not None else None
 
 
-def _cache_put(key: tuple[str, int, str], resultados: list[dict[str, Any]]) -> None:
+def _cache_put(key: tuple[Any, ...], resultados: list[dict[str, Any]]) -> None:
     if QUERY_CACHE_SIZE <= 0:
         return
     entry = copy.deepcopy(resultados)
@@ -294,7 +294,7 @@ def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | Non
     filtro = validate_where(where)
     print(f"\n[RAG DEBUG] A procurar a query: '{query}' (filtro: {sorted(filtro)})")
 
-    cache_key = (query, top_k, repr(sorted(filtro.items())))
+    cache_key: tuple[Any, ...] = (query, top_k, repr(sorted(filtro.items()))) if filtro else (query, top_k)
     cached = _cache_get(cache_key)
     if cached is not None:
         print(f"[RAG DEBUG] cache HIT ({len(cached)} documentos).")

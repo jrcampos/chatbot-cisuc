@@ -18,6 +18,9 @@ from typing import Any
 
 from pathlib import Path
 
+from langchain_core.documents import Document
+
+from preprocessing.embeddings.chunk_metadata import EntityLookup, enrich, group_header_fix, split_news
 from preprocessing.paths import (
     RAW_DIR,
     ENRICHED_DIR,
@@ -25,20 +28,19 @@ from preprocessing.paths import (
     ensure_workspace_directories,
 )
 
-def populate_vector_db() -> None:
-    """
-    Execute the full pipeline to process documents and populate the vector database.
+ENTITY_INDEX_FILE = "entity_index.json"
 
-    This includes:
-    1. Defining hierarchical chunking strategies.
-    2. Discovering and filtering enriched/raw Markdown files.
-    3. Performing structural splitting and semantic metadata injection.
-    4. Deduplicating chunks using MD5 hashing.
-    5. Batch uploading vectors to the ChromaDB instance using dynamic Embeddings.
+def build_chunks(pasta_enriched: Path = ENRICHED_DIR, pasta_data: Path = RAW_DIR) -> list[Any]:
     """
-    ensure_workspace_directories()
-    
+    Discover the enriched/raw Markdown files, split them into chunks and attach metadata:
+    header fields, the context prefix, and typed fields from the entity index (ids, group flags,
+    years). The news archive is split per article before chunking. No embeddings are computed.
+    """
     print("A iniciar o Chunking Estrutural de todos os ficheiros...")
+    caminho_indice = pasta_enriched / ENTITY_INDEX_FILE
+    if not caminho_indice.exists():
+        raise FileNotFoundError(f"Índice de entidades em falta: {caminho_indice} (correr structured.entity_index)")
+    lookup = EntityLookup.from_file(caminho_indice)
 
     # 1. Define Chunking Strategy
     headers_to_split_on: list[tuple[str, str]] = [
@@ -59,10 +61,7 @@ def populate_vector_db() -> None:
         separators=["\n\n", "\n", " ", ""] 
     )
 
-    # 2. Intelligent Directory Mapping (agora com caminhos absolutos)
-    pasta_enriched = ENRICHED_DIR
-    pasta_data = RAW_DIR
-
+    # 2. Intelligent Directory Mapping
     ficheiros_enriquecidos: list[Path] = []
 
     if pasta_enriched.exists():
@@ -99,7 +98,7 @@ def populate_vector_db() -> None:
 
     if not ficheiros_para_processar:
         print("Erro: Nenhum ficheiro para processar.")
-        return
+        return []
 
     # 3. Process Files and Inject Contextual Metadata
     todos_os_chunks: list[Any] = []
@@ -110,7 +109,14 @@ def populate_vector_db() -> None:
         with caminho_ficheiro.open("r", encoding="utf-8") as f:
             md_content = f.read()
 
-        chunks_estruturais = markdown_splitter.split_text(md_content)
+        if "news" in caminho_ficheiro.parts:
+            chunks_estruturais = [
+                Document(page_content=texto, metadata={"Document_Title": cab["title"], "title": cab["title"],
+                                                       "url": cab["url"]})
+                for texto, cab in split_news(md_content)
+            ]
+        else:
+            chunks_estruturais = markdown_splitter.split_text(md_content)
         chunks_finais_do_ficheiro = text_splitter.split_documents(chunks_estruturais)
 
         chunks_limpos_deste_ficheiro: list[Any] = []
@@ -138,11 +144,18 @@ def populate_vector_db() -> None:
             else:
                 doc_type = "general_research_data"
 
+            if doc_type == "research_group":
+                chunk.metadata = group_header_fix(chunk.metadata)
             chunk.metadata["source_file"] = nome_ficheiro
             chunk.metadata["type"] = doc_type
             chunk.metadata["is_enriched"] = "true" if nome_ficheiro.startswith("enriched_") else "false"
+            chunk.metadata.update(enrich(chunk.metadata, chunk.page_content, doc_type, lookup))
 
             prefix_parts: list[str] = [f"Context: {doc_type.replace('_', ' ').title()}"]
+            if doc_type == "news_article":
+                prefix_parts.append(f"About: {chunk.metadata.get('title', '')}")
+                if chunk.metadata.get("date"):
+                    prefix_parts.append(f"Date: {chunk.metadata['date']}")
             if "Entity_Name" in chunk.metadata:
                 prefix_parts.append(f"About: {chunk.metadata['Entity_Name']}")
             if "Section" in chunk.metadata:
@@ -157,6 +170,22 @@ def populate_vector_db() -> None:
         todos_os_chunks.extend(chunks_limpos_deste_ficheiro)
 
     print(f"\nTotal: {len(todos_os_chunks)} chunks gerados após divisões e injeção de contexto.")
+    return todos_os_chunks
+
+
+def populate_vector_db() -> None:
+    """
+    Execute the full pipeline to process documents and populate the vector database.
+
+    This includes:
+    1. Chunking with metadata (build_chunks).
+    2. Deduplicating chunks using MD5 hashing.
+    3. Batch uploading vectors to the ChromaDB instance using dynamic Embeddings.
+    """
+    ensure_workspace_directories()
+    todos_os_chunks = build_chunks()
+    if not todos_os_chunks:
+        return
 
     # 4. Configure Embeddings and Connect to ChromaDB
     llm_provider = os.environ["LLM_PROVIDER"].strip().lower()

@@ -77,7 +77,7 @@ class FakeVectorStore:
 def _matches_chroma(meta, flt):
     if flt is None:
         return True
-    conds = flt["$and"] if "$and" in flt else [flt]
+    conds = flt.get("$and", [flt])
     return all(meta.get(k) in v["$in"] for c in conds for k, v in c.items())
 
 

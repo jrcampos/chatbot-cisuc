@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessing"))
 
-from structured.entity_index import _bib, _iso_date, build_index  # noqa: E402
+from structured.entity_index import _bib, _iso_date, build_index
 
 USERS = [
     {"id": 1, "name": "Ana  Silva", "category": "Integrated Researcher<br>SSE - Group Leader",

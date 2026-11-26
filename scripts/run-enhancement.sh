@@ -24,3 +24,12 @@ docker compose \
     -e ENHANCEMENT_MAX_WORKERS \
     preprocessing \
     python -m preprocessing.enhancement.enhancement "$@"
+
+# Structured entity index (ids, relations, years) read by the embeddings stage and the orchestrator.
+docker compose \
+    -f preprocessing/docker-compose.yaml \
+    exec \
+    preprocessing \
+    python -m preprocessing.structured.entity_index \
+    --raw /workspace/raw \
+    --out /workspace/enriched/entity_index.json

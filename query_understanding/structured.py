@@ -174,10 +174,10 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
         elif operation in SET_OPERATIONS:
             person_relation = "coauthor"
     cross = [a for a in cross if not (person_relation and type_of(a) == "person")]
-    # A named person makes the question about that person: a group or project named next to them
-    # is context, unless a list/count or an explicit relation ("leads", "co-authored") is asked for.
-    if (any(type_of(a) == "person" for a in anchors) and not person_relation
-            and operation not in SET_OPERATIONS and not words & LEADER_WORDS):
+    # "X in the bAI group": a named person plus a named entity of the asked-for type makes that entity
+    # context, not a set to enumerate, unless a list/count or an explicit relation is asked for.
+    if (any(type_of(a) == "person" for a in anchors) and any(type_of(a) == target for a in anchors)
+            and not person_relation and operation not in SET_OPERATIONS and not words & LEADER_WORDS):
         cross = []
     want_set = target in ("person", "project", "publication", "group") and (
         operation in SET_OPERATIONS or bool(cross) or bool(person_relation)

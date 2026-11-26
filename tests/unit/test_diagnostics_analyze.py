@@ -18,6 +18,7 @@ import analyze_traces
 import collect_traces
 import gold
 import replay_merge
+import compare_runs
 
 CORPUS = {
     "people": [
@@ -302,6 +303,45 @@ class TestReplay:
         texto = (tmp_path / "replay_merge.md").read_text(encoding="utf-8")
         assert "1/1" in texto and "max1" in texto and "Tecto" in texto
         assert (tmp_path / "replay_merge.csv").exists()
+
+
+class TestTokensEComparacao:
+    def recs_com_tokens(self, tokens, motivo="stop"):
+        return {i: {"grupo": "pessoa_projeto", "diagnostico": {"uso_llm": {"prompt_tokens": t, "motivo_fim": motivo}}}
+                for i, t in enumerate(tokens)}
+
+    def test_token_table_flags_a_value_repeated_at_the_top(self):
+        texto = "\n".join(analyze_traces.seccao_tokens(self.recs_com_tokens([3000, 3500, 4096, 4096, 4096, 4096])))
+        assert "4096" in texto and "Aviso (pessoa_projeto)" in texto and "janela de contexto cheia" in texto
+
+    def test_token_table_without_a_repeated_top_has_no_warning(self):
+        texto = "\n".join(analyze_traces.seccao_tokens(self.recs_com_tokens([3000, 3500, 4000, 4500, 5000, 5500])))
+        assert "Tokens do prompt" in texto and "Aviso" not in texto
+
+    def test_old_traces_without_usage_give_no_token_section(self):
+        assert analyze_traces.seccao_tokens({1: {"grupo": "pessoa_projeto", "diagnostico": {"resposta": "x"}}}) == []
+
+    def test_mcnemar_exact(self):
+        assert compare_runs.mcnemar(0, 0) == 1.0
+        assert compare_runs.mcnemar(9, 1) == pytest.approx(0.0215, abs=1e-3)
+        assert compare_runs.mcnemar(5, 5) == 1.0
+
+    def test_reference_that_says_the_text_has_no_information(self):
+        assert compare_runs.REF_SEM_INFO.search("The text does not identify by name any funded projects.")
+        assert not compare_runs.REF_SEM_INFO.search("Marco Vieira is the researcher described as having led projects.")
+
+    def test_main_compares_two_runs(self, tmp_path, corpus_path, monkeypatch):
+        base, nova = tmp_path / "base", tmp_path / "nova"
+        for pasta, resposta in ((base, "Ana Silva leads SRS: Semantic Reuse System."), (nova, "I'm sorry, but I don't have that information in my current database.")):
+            pasta.mkdir()
+            rec = registo_sintetico(resposta=resposta)
+            rec["diagnostico"]["recusa"] = "don't have that information" in resposta
+            (pasta / "traces.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        monkeypatch.setenv("DIAG_CORPUS_FILE", str(corpus_path))
+        monkeypatch.setenv("COMPARE_OUT", str(tmp_path / "out.md"))
+        assert compare_runs.main([str(base), str(nova)]) == 0
+        texto = (tmp_path / "out.md").read_text(encoding="utf-8")
+        assert "pessoa_projeto" in texto and "base" in texto and "nova" in texto and "0%" in texto and "100%" in texto
 
 
 class TestRecolha:

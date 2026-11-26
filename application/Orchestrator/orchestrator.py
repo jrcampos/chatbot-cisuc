@@ -37,6 +37,12 @@ DIAGNOSTICS: bool = os.environ["ORCH_DIAGNOSTICS"].strip().lower() == "true"
 # Experiment: at most this many chunks of the same entity come before the chunks of other entities in the final
 # context (the rest only fill the TOP_K slots). 0 = off: the original merge, unchanged.
 MAX_CHUNKS_PER_ENTITY: int = int(os.environ["ORCH_MAX_CHUNKS_PER_ENTITY"])
+# Experiment: how the generator is prompted. atual = the original prompt and a plain join of the chunks;
+# parcial = may answer with what the context holds and say what is missing, instead of the fixed refusal;
+# separado = parcial + the chunks as numbered passages labelled with their type and entity.
+PROMPT_VARIANT: str = os.environ["ORCH_PROMPT_VARIANT"].strip().lower()
+if PROMPT_VARIANT not in ("atual", "parcial", "separado"):
+    raise ValueError(f"ORCH_PROMPT_VARIANT must be atual, parcial or separado (got {PROMPT_VARIANT!r})")
 
 # Models Configuration
 LLM_PROVIDER: str = os.environ["LLM_PROVIDER"].lower()
@@ -129,12 +135,32 @@ system_prompt = (
     "Context:\n{context}"
 )
 
+_PROMPT_PARCIAL = (
+    "You are the official AI Assistant for CISUC (Centre for Informatics and Systems of the University of Coimbra).\n"
+    "Your job is to answer questions using ONLY the provided context below.\n"
+    "The answer may need facts from several passages (for example a research group, a researcher and a project): combine them.\n"
+    "Questions may describe an entity indirectly (e.g. 'the researcher who works on X'): match the description against the context.\n"
+    "If the context fully answers the question, answer it directly. Do NOT apologize or say you lack information when the context has it.\n"
+    "If the context answers only part of the question, or only in general terms, say what the context does state and say clearly "
+    "what it does not specify. Do NOT invent the missing part.\n"
+    "Only if the context has nothing relevant to the question, say 'I'm sorry, but I don't have that information in my current database.' "
+    "Do NOT hallucinate or invent answers.\n"
+    "Be professional, clear, and helpful. You can answer in Portuguese or English, depending on the language of the prompt.\n\n"
+)
+SYSTEM_PROMPTS = {
+    "atual": system_prompt,
+    "parcial": _PROMPT_PARCIAL + "Context:\n{context}",
+    "separado": _PROMPT_PARCIAL + "The context is a list of numbered passages, each labelled with its type and entity.\n\nContext:\n{context}",
+}
+
 prompt_resposta = ChatPromptTemplate.from_messages([
-    ("system", system_prompt),
+    ("system", SYSTEM_PROMPTS[PROMPT_VARIANT]),
     ("human", "{input}"),
 ])
 
 gerador_resposta = prompt_resposta | llm_principal | StrOutputParser()
+# Same chain without the parser: the message keeps the token counts (used by /chat/diagnostico).
+gerador_com_uso = prompt_resposta | llm_principal
 
 
 class ChatRequest(BaseModel):
@@ -238,6 +264,12 @@ def recuperar_contexto(pergunta: str, diagnostico: dict[str, Any] | None = None)
 def formatar_contexto(documentos: list[dict[str, Any]]) -> str:
     for i, doc in enumerate(documentos, 1):
         print(f"   [DOC {i}] Ficheiro: {doc['metadata'].get('source_file', 'N/A')[:50]}...")
+    if PROMPT_VARIANT == "separado":
+        passagens = []
+        for i, doc in enumerate(documentos, 1):
+            md = doc.get("metadata", {}) or {}
+            passagens.append(f"[Passage {i}: {md.get('type', '')} | {md.get('Entity_Name', '')}]\n{doc['text']}")
+        return "\n\n---\n\n".join(passagens)
     return "\n\n".join(doc["text"] for doc in documentos)
 
 def gerador_streaming(
@@ -286,14 +318,16 @@ def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
     inicio = time.time()
     coleta: dict[str, Any] = {}
     _, documentos = recuperar_contexto(request.pergunta, diagnostico=coleta)
-    resposta, geracao_s = None, None
+    resposta, geracao_s, uso = None, None, None
     if request.gerar:
         geracao_start = time.time()
-        resposta = gerador_resposta.invoke({"context": formatar_contexto(documentos), "input": request.pergunta})
+        mensagem = gerador_com_uso.invoke({"context": formatar_contexto(documentos), "input": request.pergunta})
+        resposta, uso = str(mensagem.content), diagnostics.uso_do_llm(mensagem)
         geracao_s = time.time() - geracao_start
-    config = {"top_k": TOP_K, "max_chunks_por_entidade": MAX_CHUNKS_PER_ENTITY, "modelo_slm": SLM_MODEL, "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE}
+    config = {"top_k": TOP_K, "max_chunks_por_entidade": MAX_CHUNKS_PER_ENTITY, "variante_prompt": PROMPT_VARIANT,
+              "modelo_slm": SLM_MODEL, "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE}
     return diagnostics.montar_diagnostico(
-        request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config
+        request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config, uso
     )
 
 # The RAG API is not exposed outside the Docker network: retrieval queries from

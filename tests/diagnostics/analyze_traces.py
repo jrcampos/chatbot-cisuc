@@ -341,6 +341,27 @@ def seccao_geracao(recs, golds_por_idx, por_chave) -> list[str]:
         tabela(["Grupo", "Com resposta", "Recusas", "Resposta cita todas as entidades ouro", "SLM (s)", "Recuperação (s)", "Geração (s)"], linhas)
 
 
+def seccao_tokens(recs) -> list[str]:
+    """Tokens of the generator's prompt (diagnostics endpoint, uso_llm). A value that repeats at the top for many
+    questions means the context window is full and the prompt is being cut (or, with truncate=False, rejected)."""
+    linhas, avisos = [], []
+    for g in GRUPOS:
+        usos = [r["diagnostico"].get("uso_llm") for r in recs.values() if r["grupo"] == g]
+        toks = sorted(u["prompt_tokens"] for u in usos if u and u.get("prompt_tokens") is not None)
+        if not toks:
+            continue
+        topo = sum(1 for x in toks if x == toks[-1])
+        cortadas = sum(1 for u in usos if u and u.get("motivo_fim") == "length")
+        linhas.append([g, len(toks), toks[len(toks) // 2], toks[int(0.9 * (len(toks) - 1))], toks[-1], topo, cortadas])
+        if topo >= max(3, 0.05 * len(toks)):
+            avisos.append(f"> **Aviso ({g}):** {topo} perguntas têm exatamente {toks[-1]} tokens de prompt: provável janela de contexto cheia.")
+    if not linhas:
+        return []
+    return ["## 6b. Tokens do prompt do gerador", "",
+            "'Paradas por length' = respostas que pararam por tamanho, não por terminarem.", ""] + \
+        tabela(["Grupo", "Perguntas", "Mediana", "p90", "Máximo", "Perguntas no máximo", "Paradas por 'length'"], linhas) + avisos + [""]
+
+
 def seccao_ragas(recs, linhas_ent, ragas_csv: Path) -> list[str]:
     ragas: dict[str, dict[str, float]] = {}
     with ragas_csv.open(encoding="utf-8") as f:
@@ -473,6 +494,7 @@ def main() -> int:
     L += contribuicao_retrievers(recs, golds_por_idx, por_chave, "estrito")
     L += seccao_keywords(recs, linhas_ent, "estrito")
     L += seccao_geracao(recs, golds_por_idx, por_chave)
+    L += seccao_tokens(recs)
     ragas_csv = os.environ.get("DIAG_RAGAS_CSV", "")
     if ragas_csv and Path(ragas_csv).exists():
         L += seccao_ragas(recs, linhas_ent, Path(ragas_csv))

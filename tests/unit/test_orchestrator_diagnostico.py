@@ -25,6 +25,7 @@ for chave, valor in {
     "ORCH_RAG_MAX_PARALLEL": "1",
     "ORCH_DIAGNOSTICS": "true",
     "ORCH_MAX_CHUNKS_PER_ENTITY": "0",
+    "ORCH_PROMPT_VARIANT": "atual",
     "LLM_PROVIDER": "ollama",
     "LLM_TEMPERATURE": "0.5",
     "MODEL_SLM": "fake-slm",
@@ -83,7 +84,18 @@ def client(monkeypatch):
         return FakeResposta(dados)
 
     monkeypatch.setattr(orchestrator, "extrator_alvos", FakeExtrator())
+    class FakeMensagem:
+        def __init__(self, texto):
+            self.content = texto
+            self.usage_metadata = {"input_tokens": 1234, "output_tokens": 56}
+            self.response_metadata = {"done_reason": "stop"}
+
+    class FakeGeradorComUso:
+        def invoke(self, entrada):
+            return FakeMensagem("answer using: " + entrada["context"][:20])
+
     monkeypatch.setattr(orchestrator, "gerador_resposta", FakeGerador())
+    monkeypatch.setattr(orchestrator, "gerador_com_uso", FakeGeradorComUso())
     monkeypatch.setattr(rag_client.requests, "post", post)
     monkeypatch.setattr(rag_client, "MAX_PARALLEL", 1)
     monkeypatch.setattr(orchestrator, "DIAGNOSTICS", True)
@@ -146,6 +158,49 @@ class TestChatDiagnostico:
         client.post("/chat/avaliacao", json={"pergunta": PERGUNTA})
 
         assert pedidos and all("debug" not in p for p in pedidos)
+
+
+class TestVariantesDePrompt:
+    """ORCH_PROMPT_VARIANT: atual keeps the original prompt and layout; the others change only the prompt / layout."""
+
+    DOCS = [chunk("t1", "a.md", "Ana"), chunk("t2", "b.md", "XPTO")]
+
+    def test_atual_keeps_the_plain_join(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "PROMPT_VARIANT", "atual")
+        assert orchestrator.formatar_contexto(self.DOCS) == "t1\n\nt2"
+
+    def test_separado_numbers_and_labels_the_passages(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "PROMPT_VARIANT", "separado")
+        assert orchestrator.formatar_contexto(self.DOCS) == "[Passage 1: pessoa | Ana]\nt1\n\n---\n\n[Passage 2: pessoa | XPTO]\nt2"
+
+    def test_parcial_does_not_change_the_layout(self, monkeypatch):
+        monkeypatch.setattr(orchestrator, "PROMPT_VARIANT", "parcial")
+        assert orchestrator.formatar_contexto(self.DOCS) == "t1\n\nt2"
+
+    def test_prompts_differ_only_where_intended(self):
+        atual, parcial, separado = (orchestrator.SYSTEM_PROMPTS[v] for v in ("atual", "parcial", "separado"))
+        assert all(p.count("{context}") == 1 for p in (atual, parcial, separado))
+        assert "only part of the question" in parcial and "only part of the question" not in atual
+        assert "numbered passages" in separado and "numbered passages" not in parcial
+        assert "I'm sorry, but I don't have that information in my current database." in atual  # the refusal sentence stays in all
+        assert all("I'm sorry, but I don't have that information in my current database." in p for p in (parcial, separado))
+
+    def test_diagnostics_records_variant_and_token_usage(self, client):
+        diag = client.post("/chat/diagnostico", json={"pergunta": PERGUNTA}).json()
+        assert diag["config"]["variante_prompt"] == orchestrator.PROMPT_VARIANT
+        assert diag["uso_llm"] == {"prompt_tokens": 1234, "resposta_tokens": 56, "motivo_fim": "stop"}
+
+    def test_gerar_false_has_no_token_usage(self, client):
+        diag = client.post("/chat/diagnostico", json={"pergunta": PERGUNTA, "gerar": False}).json()
+        assert diag["uso_llm"] is None
+
+    def test_unknown_variant_stops_start_up(self, monkeypatch):
+        import importlib
+        monkeypatch.setenv("ORCH_PROMPT_VARIANT", "xyz")
+        with pytest.raises(ValueError, match="ORCH_PROMPT_VARIANT"):
+            importlib.reload(orchestrator)
+        monkeypatch.setenv("ORCH_PROMPT_VARIANT", "atual")
+        importlib.reload(orchestrator)
 
 
 class TestLimitePorEntidade:

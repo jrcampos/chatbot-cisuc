@@ -13,7 +13,7 @@ from typing import Any, AsyncGenerator
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import retrieval
-from retrieval import corpus_snapshot, get_relevant_chunks, validate_where
+from retrieval import corpus_snapshot, entity_index, get_relevant_chunks, validate_where
 
 # True only after the cross-encoder and the retrievers were exercised successfully.
 # Served by /health, which the container healthcheck (and so the Orchestrator start) waits on.
@@ -110,6 +110,15 @@ def corpus() -> dict[str, Any]:
     if not ready:
         raise HTTPException(status_code=503, detail="RAG not ready")
     return {"chunks": corpus_snapshot()}
+
+@app.get("/entities", summary="Structured entity index (internal: people, projects, groups, relations).")
+def entities() -> dict[str, Any]:
+    if not ready:
+        raise HTTPException(status_code=503, detail="RAG not ready")
+    indice = entity_index()
+    if indice is None:
+        raise HTTPException(status_code=404, detail="entity index not in the database")
+    return {"index": indice}
 
 @app.get("/health", summary="Readiness: 200 only after the reranker and retrievers are warmed up.")
 def health() -> dict[str, str]:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import chromadb
 from chromadb.api import ClientAPI
 import copy
+import json
 import os
 import threading
 import time
@@ -28,6 +29,7 @@ from typing import Any
 import re
 
 # ===== Configuration from Environment =====
+COLLECTION_NAME: str = "cisuc_rag"
 # ChromaDB Connection
 CHROMA_HOST: str = os.environ["CHROMA_HOST"]
 CHROMA_PORT: int = int(os.environ["CHROMA_PORT"])
@@ -79,7 +81,7 @@ for tentativa in range(1, MAX_RETRYS + 1):
         
         vector_store = Chroma(
             client=chroma_client,
-            collection_name="cisuc_rag",
+            collection_name=COLLECTION_NAME,
             embedding_function=embeddings,
             collection_metadata={"hnsw:space": "cosine"}
         )
@@ -196,7 +198,10 @@ def _cache_put(key: tuple[Any, ...], resultados: list[dict[str, Any]]) -> None:
 # Optional metadata filter. Only these keys may be filtered on; values are strings or short
 # lists of strings. Anything else is rejected by validate_where(), so a request cannot build
 # arbitrary queries.
-WHERE_KEYS: frozenset[str] = frozenset({"type", "Entity_Name", "Section", "Item_Name", "Document_Title", "source_file"})
+WHERE_KEYS: frozenset[str] = frozenset({"type", "Entity_Name", "Section", "Item_Name", "Document_Title", "source_file",
+                                        "entity_id", "entity_type", "project_id", "group"})
+# 'group' is not a stored key: chunks carry one boolean `group_<acronym>` per research group.
+GROUP_KEY = "group"
 MAX_WHERE_VALUES: int = 50
 MAX_WHERE_VALUE_CHARS: int = 300
 _BM25_SUBSET_CACHE_MAX: int = 64
@@ -228,14 +233,25 @@ def _ws(text: Any) -> str:
 
 
 def _matches(metadata: dict[str, Any], where: dict[str, list[str]]) -> bool:
-    """Whitespace-insensitive equality: stored titles may contain tabs or double spaces."""
-    return all(_ws(metadata.get(k, "")) in {_ws(v) for v in vals} for k, vals in where.items())
+    """Whitespace-insensitive equality: stored titles may contain tabs or double spaces.
+    For 'group', any of the listed groups matches."""
+    for key, vals in where.items():
+        if key == GROUP_KEY:
+            if not any(metadata.get(f"group_{v.lower()}") is True for v in vals):
+                return False
+        elif _ws(metadata.get(key, "")) not in {_ws(v) for v in vals}:
+            return False
+    return True
 
 
 def _chroma_filter(where: dict[str, list[str]]) -> dict[str, Any] | None:
     """Chroma `where` built from the exact stored values, so whitespace variants still match."""
-    conds = []
+    conds: list[dict[str, Any]] = []
     for key, vals in where.items():
+        if key == GROUP_KEY:
+            flags = [{f"group_{v.lower()}": True} for v in vals]
+            conds.append(flags[0] if len(flags) == 1 else {"$or": flags})
+            continue
         wanted = {_ws(v) for v in vals}
         raw = sorted({d.metadata.get(key) for d in docs_para_bm25 if _ws(d.metadata.get(key, "")) in wanted} - {None}) or vals
         conds.append({key: {"$in": raw}})
@@ -270,6 +286,26 @@ def corpus_snapshot() -> list[dict[str, Any]]:
     snap = vector_store.get(include=["documents", "metadatas"])
     return [{"id": i, "text": t, "metadata": m or {}}
             for i, t, m in zip(snap.get("ids", []), snap.get("documents", []), snap.get("metadatas", []))]
+
+
+def entity_index() -> dict[str, Any] | None:
+    """The structured entity index stored by the embeddings stage in '<collection>_entities'."""
+    if chroma_client is None:
+        return None
+    try:
+        colecao = chroma_client.get_collection(f"{COLLECTION_NAME}_entities")
+    except Exception:
+        return None
+    registos = colecao.get(include=["documents"])
+    partes = {i: json.loads(d) for i, d in zip(registos["ids"], registos["documents"])}
+    indice: dict[str, Any] = dict(partes.pop("meta", {}))
+    indice["publications"] = {}
+    for chave, valor in sorted(partes.items()):
+        if chave.startswith("publications:"):
+            indice["publications"].update(valor)
+        else:
+            indice[chave] = valor
+    return indice
 
 
 def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | None = None) -> list[dict[str, Any]]:

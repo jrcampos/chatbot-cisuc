@@ -202,16 +202,33 @@ def build_index(users: list[dict[str, Any]], user_projects: list[dict[str, Any]]
                    "publications": len(publications), "news": len(news_out)},
         "people": dict(sorted(people.items())),
         "projects": dict(sorted(projects.items())),
-        "groups": dict(sorted(groups.items())),
+        "groups": {g["id"]: g for _, g in sorted(groups.items())},
         "publications": dict(sorted(publications.items())),
         "news": news_out,
     }
+
+
+def merge_areas(index: dict[str, Any], records: list[dict[str, Any]]) -> int:
+    """Attach research-area labels ({id, main_areas, other_areas, topics}) to people and projects.
+    Labels for ids absent from the index are ignored. Returns how many entities were labelled."""
+    n = 0
+    for r in records:
+        for coll in ("people", "projects"):
+            ent = index[coll].get(r.get("id", ""))
+            if ent is not None:
+                ent["areas"] = sorted(set(r.get("main_areas") or []) | set(r.get("other_areas") or []))
+                ent["main_areas"] = sorted(set(r.get("main_areas") or []))
+                ent["topics"] = [str(t) for t in r.get("topics") or []][:20]
+                n += 1
+    index["counts"]["with_areas"] = n
+    return n
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("--raw", required=True, type=Path, help="raw data directory (contains api/ and news/)")
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--areas", type=Path, help="optional JSONL of research-area labels per person/project id")
     a = ap.parse_args()
     index = build_index(
         _data(a.raw / "api" / "api-users.json"),
@@ -219,6 +236,9 @@ def main() -> int:
         _data(a.raw / "api" / "api-publications.json"),
         _data(a.raw / "news" / "news.json", key="news"),
     )
+    if a.areas:
+        with a.areas.open(encoding="utf-8") as fh:
+            merge_areas(index, [json.loads(line) for line in fh if line.strip()])
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(index["counts"]))

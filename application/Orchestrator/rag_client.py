@@ -22,11 +22,16 @@ REQUEST_TIMEOUT: float = float(os.environ["RAG_REQUEST_TIMEOUT"])
 MAX_PARALLEL: int = int(os.environ["ORCH_RAG_MAX_PARALLEL"])
 
 
-def pesquisar(consulta: str, timeout: float, *, url: str = RAG_API_URL, top_k: int = TOP_K) -> list[dict[str, Any]]:
-    """One RAG query. Any failure raises HTTP 502: an empty list would be indistinguishable
-    from "no relevant context" and the LLM would answer (and be evaluated) without any."""
+def pesquisar(consulta: str, timeout: float, *, url: str = RAG_API_URL, top_k: int = TOP_K,
+              where: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """One RAG query, optionally restricted by a metadata filter. Any failure raises HTTP 502: an
+    empty list would be indistinguishable from "no relevant context" and the LLM would answer
+    (and be evaluated) without any."""
+    corpo: dict[str, Any] = {"query": consulta, "top_k": top_k}
+    if where:
+        corpo["where"] = where
     try:
-        resposta = requests.post(url, json={"query": consulta, "top_k": top_k}, timeout=timeout)
+        resposta = requests.post(url, json=corpo, timeout=timeout)
         resposta.raise_for_status()
         return resposta.json()["results"]
     except (requests.RequestException, ValueError, KeyError) as e:

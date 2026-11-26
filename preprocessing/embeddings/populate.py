@@ -9,6 +9,7 @@ metadata, and populates a ChromaDB vector store via OpenAI or Ollama embeddings.
 
 import os
 import hashlib
+import json
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 from langchain_ollama import OllamaEmbeddings
 from langchain_openai import OpenAIEmbeddings
@@ -276,7 +277,28 @@ def populate_vector_db() -> None:
         print(f" -> A processar do {i} ao {i + len(batch_chunks)} (de {total_unicos})...")
         vector_store.add_documents(documents=batch_chunks, ids=batch_ids)
 
+    guardar_indice_entidades(chroma_client, chroma_collection, ENRICHED_DIR / ENTITY_INDEX_FILE)
     print("\n=> Base de dados populada com sucesso!")
+
+
+def guardar_indice_entidades(chroma_client: Any, chroma_collection: str, caminho: Path) -> None:
+    """Store the entity index next to the chunks, in collection '<collection>_entities' (one record
+    per section of the index, the JSON as the document), so it ships inside the same Chroma image."""
+    with caminho.open(encoding="utf-8") as f:
+        indice = json.load(f)
+    nome = f"{chroma_collection}_entities"
+    if nome in {c.name if hasattr(c, "name") else c for c in chroma_client.list_collections()}:
+        chroma_client.delete_collection(nome)
+    colecao = chroma_client.create_collection(nome, metadata={"description": "CISUC structured entity index"})
+    partes = {k: v for k, v in indice.items() if k not in ("people", "projects", "groups", "publications", "news")}
+    registos = {"meta": partes, **{k: indice[k] for k in ("people", "projects", "groups", "news")}}
+    pubs = list(indice["publications"].items())
+    for i in range(0, len(pubs), 1000):
+        registos[f"publications:{i // 1000}"] = dict(pubs[i:i + 1000])
+    ids = list(registos)
+    colecao.add(ids=ids, documents=[json.dumps(registos[k], ensure_ascii=False) for k in ids],
+                embeddings=[[0.0] for _ in ids])
+    print(f"Índice de entidades guardado em '{nome}' ({len(ids)} registos).")
 
 if __name__ == "__main__":
     populate_vector_db()

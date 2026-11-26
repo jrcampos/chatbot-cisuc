@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import requests
 import time
+from dataclasses import dataclass, field
 from datetime import date
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
@@ -25,8 +26,10 @@ import uvicorn
 from typing import Generator, Any, AsyncGenerator
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_openai import ChatOpenAI
-from rag_client import pesquisar_varias
-from routing import CALLS, CISUC, ROUTING_RULE, build_context, calls_key, cisuc_key, combinar, parse_targets
+from qu_integration import QUSettings, QueryUnderstanding
+from rag_client import REQUEST_TIMEOUT, pesquisar, pesquisar_varias
+from routing import (CALLS, CISUC, ROUTING_RULE, build_context, calls_key, cisuc_key, combinar,
+                     intercalar_resultados, parse_targets)
 
 # ===== Environment Configuration =====
 # RAG Configuration
@@ -61,6 +64,26 @@ else:
 print(f"       -> Extrator (Rápido): {SLM_MODEL}")
 print(f"       -> Gerador (Pesado): {LLM_MODEL}")
 
+# Query understanding (QU_MODE=off|shadow|on; see qu_integration.py)
+QU_SETTINGS: QUSettings = QUSettings.from_env()
+qu: QueryUnderstanding | None = (
+    QueryUnderstanding(QU_SETTINGS, ollama_url=os.environ.get("OLLAMA_URL")) if QU_SETTINGS.mode != "off" else None
+)
+print(f"       -> Query understanding: {QU_SETTINGS.mode} (modelo: {QU_SETTINGS.model})")
+
+_llm_por_temperatura: dict[float, Any] = {}
+
+
+def llm_com_temperatura(temperatura: float) -> Any:
+    """The answer model with the generation temperature of the plan's intent."""
+    if temperatura not in _llm_por_temperatura:
+        if LLM_PROVIDER == "openai":
+            _llm_por_temperatura[temperatura] = ChatOpenAI(model=LLM_MODEL, temperature=temperatura)
+        else:
+            _llm_por_temperatura[temperatura] = ChatOllama(base_url=OLLAMA_URL, model=LLM_MODEL,
+                                                           temperature=temperatura, truncate=False)
+    return _llm_por_temperatura[temperatura]
+
 # ---------------------------------------------------------
 # API Lifecycle (Model Warm-up)
 # ---------------------------------------------------------
@@ -70,6 +93,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Manages the FastAPI application lifecycle, including critical model warm-up.
     Ensures both models are loaded into GPU memory.
     """
+    if qu is not None:
+        # entity linker and entity index from the RAG service, in the background
+        qu.start()
     print("[INFO] A iniciar a rotina de pré-aquecimento (Warm-up)...")
     try:
         print(f"[INFO] A carregar o SLM ({SLM_MODEL}) para extração...")
@@ -181,10 +207,104 @@ def recuperar_contexto(pergunta: str) -> tuple[tuple[str, ...], list[str], list[
     return fontes, alvos, documentos, concursos
 
 
-def gerador_streaming(pergunta_utilizador: str, contexto_final: str, start_time: float) -> Generator[str, Any, None]:
+@dataclass
+class Preparacao:
+    """Everything the answer step needs: a fixed reply, or a context and a temperature."""
+    direta: str | None = None
+    contexto: str = ""
+    temperatura: float | None = None
+    alvos: list[str] = field(default_factory=list)
+    documentos: list[dict[str, Any]] = field(default_factory=list)
+    concursos: list[dict[str, Any]] = field(default_factory=list)
+    factos: str = ""
+
+
+def _por_entidade(resultados: list[dict[str, Any]], limite: int) -> list[dict[str, Any]]:
+    """Keep the best chunk of each entity, in rank order, up to `limite` entities."""
+    vistos: set[str] = set()
+    saida = []
+    for doc in resultados:
+        chave = str(doc.get("metadata", {}).get("entity_id", ""))
+        if chave not in vistos:
+            vistos.add(chave)
+            saida.append(doc)
+        if len(saida) == limite:
+            break
+    return saida
+
+
+def preparar_qu(pergunta: str) -> Preparacao | None:
+    """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path."""
+    assert qu is not None
+    inicio = time.perf_counter()
+    plano = qu.plan(pergunta)
+    if plano is None:
+        return None
+    direta = qu.direct_answer(plano)
+    if direta is not None:
+        qu.log(plano, pergunta, "on", (time.perf_counter() - inicio) * 1000)
+        return Preparacao(direta=direta)
+
+    topicos = set(plano.get("topics") or [])
+    usa_calls = CALLS_ENABLED and ("calls" in topicos or plano["intent"] == "web_fetch")
+    usa_cisuc = not usa_calls or bool(topicos - {"calls"}) or bool(plano.get("entities"))
+    fontes = tuple(f for f, ativo in ((CISUC, usa_cisuc), (CALLS, usa_calls)) if ativo)
+
+    estruturado = qu.compile(plano, CALLS_ENABLED)
+    documentos: list[dict[str, Any]] = []
+    concursos: list[dict[str, Any]] = []
+    if CISUC in fontes:
+        listas = []
+        for sq in estruturado.queries:
+            k = sq.top_k * 3 if sq.diversify else sq.top_k
+            resultados = pesquisar(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
+            listas.append(_por_entidade(resultados, sq.top_k) if sq.diversify else resultados)
+        documentos = intercalar_resultados(listas, TOP_K, cisuc_key)
+    if CALLS in fontes:
+        consultas = [pergunta]
+        if estruturado.calls_query and estruturado.calls_query != pergunta:
+            consultas.append(estruturado.calls_query)
+        resultados_calls = pesquisar_varias(consultas, url=CALLS_API_URL, top_k=CALLS_TOP_K)
+        concursos = intercalar_resultados(resultados_calls, CALLS_TOP_K, calls_key)
+
+    blocos = [estruturado.facts, qu.notes(plano), build_context(documentos, concursos, fontes)]
+    qu.log(plano, pergunta, "on", (time.perf_counter() - inicio) * 1000, estruturado)
+    return Preparacao(
+        contexto="\n\n".join(b for b in blocos if b),
+        temperatura=qu.temperature(plano),
+        alvos=[e["id"] for e in plano.get("entities", [])],
+        documentos=documentos,
+        concursos=concursos,
+        factos=estruturado.facts,
+    )
+
+
+def preparar(pergunta: str) -> Preparacao:
+    """Shared by /chat and /chat/avaliacao. Retrieval happens here, before any stream opens."""
+    if qu is not None and QU_SETTINGS.mode == "on" and qu.ready:
+        preparacao = preparar_qu(pergunta)
+        if preparacao is not None:
+            return preparacao
+    if qu is not None and QU_SETTINGS.mode == "shadow":
+        qu.shadow(pergunta, CALLS_ENABLED)
+    fontes, alvos, documentos, concursos = recuperar_contexto(pergunta)
+    return Preparacao(contexto=build_context(documentos, concursos, fontes), alvos=alvos,
+                      documentos=documentos, concursos=concursos)
+
+
+def _gerador(temperatura: float | None) -> Any:
+    if temperatura is None:
+        return gerador_resposta
+    return prompt_resposta | llm_com_temperatura(temperatura) | StrOutputParser()
+
+
+def gerador_streaming(pergunta_utilizador: str, preparacao: Preparacao, start_time: float) -> Generator[str, Any, None]:
+    if preparacao.direta is not None:
+        yield preparacao.direta
+        return
     print("[DEBUG] A gerar resposta final (Stream iniciado)...")
-    resposta = {"context": contexto_final, "input": pergunta_utilizador, "today": date.today().isoformat()}
-    for chunk in gerador_resposta.stream(resposta):
+    resposta = {"context": preparacao.contexto, "input": pergunta_utilizador, "today": date.today().isoformat()}
+    for chunk in _gerador(preparacao.temperatura).stream(resposta):
         yield str(chunk)
     print(f"\n[DEBUG] Tempo total de orquestração: {time.time() - start_time:.2f} segundos")
 
@@ -194,9 +314,9 @@ def chat_endpoint(request: ChatRequest) -> StreamingResponse:
     start_time = time.time()
     # Retrieve BEFORE opening the stream: a RAG failure then becomes a proper HTTP 502
     # instead of a 200 whose body is cut off mid-stream.
-    fontes, _, documentos, concursos = recuperar_contexto(request.pergunta)
+    preparacao = preparar(request.pergunta)
     return StreamingResponse(
-        gerador_streaming(request.pergunta, build_context(documentos, concursos, fontes), start_time),
+        gerador_streaming(request.pergunta, preparacao, start_time),
         media_type="text/plain",
     )
 
@@ -204,12 +324,17 @@ def chat_endpoint(request: ChatRequest) -> StreamingResponse:
 # Used by the RAGAS evaluation so contexts and answer come from one production run.
 @app.post("/chat/avaliacao", summary="Answer plus the exact contexts used (for evaluation).")
 def chat_avaliacao_endpoint(request: ChatRequest) -> dict[str, Any]:
-    fontes, alvos, documentos, concursos = recuperar_contexto(request.pergunta)
-    contexto = build_context(documentos, concursos, fontes)
-    resposta = gerador_resposta.invoke({"context": contexto, "input": request.pergunta, "today": date.today().isoformat()})
+    preparacao = preparar(request.pergunta)
+    if preparacao.direta is not None:
+        resposta = preparacao.direta
+    else:
+        resposta = _gerador(preparacao.temperatura).invoke(
+            {"context": preparacao.contexto, "input": request.pergunta, "today": date.today().isoformat()})
+    contexts = ([preparacao.factos] if preparacao.factos else []) + [
+        doc["text"] for doc in preparacao.documentos + preparacao.concursos]
     return {
-        "alvos": alvos,
-        "contexts": [doc["text"] for doc in documentos + concursos],
+        "alvos": preparacao.alvos,
+        "contexts": contexts,
         "response": resposta,
     }
 

@@ -108,8 +108,9 @@ container_env() { # <service> <variable>
 BUILT="false"
 
 start_stack() { # <variant>
-  local v="$1" override="$OUT/$1/override.yaml" cmd="up"
-  [[ "$BUILT" == "true" ]] || cmd="up-build"
+  # Always up-build: plain "up" runs "compose up --pull always", which tries to pull the locally built
+  # cisuc-*:prompteval / cisuc-chromadb images from a registry and fails. After the first build it is a cache hit.
+  local v="$1" override="$OUT/$1/override.yaml" cmd="up-build"
   cat > "$override" <<EOF
 services:
   gui:

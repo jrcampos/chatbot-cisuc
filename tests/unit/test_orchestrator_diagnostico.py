@@ -24,7 +24,6 @@ for chave, valor in {
     "RAG_REQUEST_TIMEOUT": "5",
     "ORCH_RAG_MAX_PARALLEL": "1",
     "ORCH_DIAGNOSTICS": "true",
-    "ORCH_MAX_CHUNKS_PER_ENTITY": "0",
     "LLM_PROVIDER": "ollama",
     "LLM_TEMPERATURE": "0.5",
     "MODEL_SLM": "fake-slm",
@@ -93,7 +92,18 @@ def client(monkeypatch):
         return FakeResposta(dados)
 
     monkeypatch.setattr(orchestrator, "extrator_alvos", FakeExtrator())
+    class FakeMensagem:
+        def __init__(self, texto):
+            self.content = texto
+            self.usage_metadata = {"input_tokens": 1234, "output_tokens": 56}
+            self.response_metadata = {"done_reason": "stop"}
+
+    class FakeGeradorComUso:
+        def invoke(self, entrada):
+            return FakeMensagem("answer using: " + entrada["context"][:20])
+
     monkeypatch.setattr(orchestrator, "gerador_resposta", FakeGerador())
+    monkeypatch.setattr(orchestrator, "gerador_com_uso", FakeGeradorComUso())
     monkeypatch.setattr(rag_client.requests, "post", post)
     monkeypatch.setattr(rag_client, "MAX_PARALLEL", 1)
     monkeypatch.setattr(orchestrator, "DIAGNOSTICS", True)
@@ -158,41 +168,25 @@ class TestChatDiagnostico:
         assert pedidos and all("debug" not in p for p in pedidos)
 
 
-class TestLimitePorEntidade:
-    """ORCH_MAX_CHUNKS_PER_ENTITY: 0 keeps the original merge; N puts at most N chunks per entity first."""
+class TestPromptEUsoDeTokens:
+    def test_context_is_a_plain_join_of_the_chunks(self):
+        contexto = orchestrator.build_context([chunk("t1", "a.md", "Ana"), chunk("t2", "b.md", "XPTO")], [],
+                                              (orchestrator.CISUC,))
+        assert contexto == "### CISUC knowledge base\n\nt1\n\nt2"
 
-    def textos(self, client):
-        return client.post("/chat/avaliacao", json={"pergunta": PERGUNTA}).json()["contexts"]
+    def test_prompt_allows_a_partial_answer_and_keeps_the_refusal_for_empty_context(self):
+        prompt = orchestrator.system_prompt
+        assert prompt.count("{context}") == 1
+        assert "only part of the question" in prompt  # may state what the context holds and what it does not specify
+        assert "I'm sorry, but I don't have that information in my current database." in prompt
 
-    def test_off_keeps_the_original_merge(self, client, monkeypatch):
-        monkeypatch.setattr(orchestrator, "MAX_CHUNKS_PER_ENTITY", 0)
-        assert self.textos(client) == ["q1", "shared", "x1", "q2"]
-
-    def test_on_gives_the_slots_to_other_entities_before_a_second_chunk_of_the_same_one(self, client, monkeypatch):
-        monkeypatch.setattr(orchestrator, "MAX_CHUNKS_PER_ENTITY", 1)
-        # Ana had q1, shared, a1, a2 in the merge order; now only q1 comes before Bia / Cris / XPTO
-        assert self.textos(client) == ["q1", "x1", "q2", "q3"]
-
-    def test_diagnostics_endpoint_follows_the_same_rule(self, client, monkeypatch):
-        monkeypatch.setattr(orchestrator, "MAX_CHUNKS_PER_ENTITY", 1)
-        avaliacao = self.textos(client)
+    def test_diagnostics_records_token_usage(self, client):
         diag = client.post("/chat/diagnostico", json={"pergunta": PERGUNTA}).json()
-        assert [c["texto"] for c in diag["intercalacao"]["ordem"]] == avaliacao
-        assert diag["config"]["max_chunks_por_entidade"] == 1
+        assert diag["uso_llm"] == {"prompt_tokens": 1234, "resposta_tokens": 56, "motivo_fim": "stop"}
 
-    def test_limit_only_reorders_when_entities_are_missing_it_still_fills_the_slots(self):
-        docs = [chunk(t, "f.md", "Ana") for t in ("a", "b", "c")] + [chunk("z", "g.md", "Zé")]
-        assert [d["text"] for d in orchestrator.limitar_por_entidade(docs, 1, 3)] == ["a", "z", "b"]
-        assert [d["text"] for d in orchestrator.limitar_por_entidade(docs, 9, 4)] == ["a", "b", "c", "z"]
-
-    def test_entity_key(self):
-        pessoa = {"text": "t", "metadata": {"source_file": "enriched_api-users.md", "Entity_Name": "João  Silva", "type": "researcher_profile"}}
-        outra = {"text": "t", "metadata": {"source_file": "enriched_api-users.md", "Entity_Name": "joao silva", "type": "researcher_profile"}}
-        grupo = {"text": "t", "metadata": {"source_file": "p/enriched_sse.md", "Entity_Name": "Overview", "type": "research_group"}}
-        com_cabecalho = {"text": "[About: Ana Silva | x] ...", "metadata": {"source_file": "f.md", "type": "x"}}
-        assert orchestrator.chave_entidade(pessoa) == orchestrator.chave_entidade(outra) == "joao silva"
-        assert orchestrator.chave_entidade(grupo) == "p/enriched_sse.md"
-        assert orchestrator.chave_entidade(com_cabecalho) == "ana silva"
+    def test_gerar_false_has_no_token_usage(self, client):
+        diag = client.post("/chat/diagnostico", json={"pergunta": PERGUNTA, "gerar": False}).json()
+        assert diag["uso_llm"] is None
 
 
 def test_qu_searches_keep_the_keywords_and_alternate_them_with_the_plan():

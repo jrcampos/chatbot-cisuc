@@ -12,8 +12,6 @@ It handles:
 from __future__ import annotations
 import json
 import os
-import re
-import unicodedata
 import requests
 import time
 from dataclasses import dataclass, field
@@ -49,9 +47,6 @@ CALLS_TOP_K: int = int(os.environ["CALLS_TOP_K"])
 
 # Enables POST /chat/diagnostico (per-stage record of one question). Off: the endpoint answers 404.
 DIAGNOSTICS: bool = os.environ["ORCH_DIAGNOSTICS"].strip().lower() == "true"
-# Experiment: at most this many chunks of the same entity come before the chunks of other entities in the final
-# context (the rest only fill the TOP_K slots). 0 = off: the original merge, unchanged.
-MAX_CHUNKS_PER_ENTITY: int = int(os.environ["ORCH_MAX_CHUNKS_PER_ENTITY"])
 
 # Models Configuration
 LLM_PROVIDER: str = os.environ["LLM_PROVIDER"].lower()
@@ -168,9 +163,13 @@ extrator_alvos_qu = extrator_alvos if LLM_PROVIDER == "openai" else prompt_extra
 system_prompt = (
     "You are the official AI Assistant for CISUC (Centre for Informatics and Systems of the University of Coimbra).\n"
     "Your job is to answer questions using ONLY the provided context below.\n"
-    "Answer the question directly when the context contains the answer. Do NOT apologize or say you lack information when the context has it.\n"
+    "The answer may need facts from several passages (for example a research group, a researcher and a project): combine them.\n"
     "Questions may describe an entity indirectly (e.g. 'the researcher who works on X'): match the description against the context.\n"
-    "Only if the context does not contain the answer, say 'I'm sorry, but I don't have that information in my current database.' Do NOT hallucinate or invent answers.\n"
+    "If the context fully answers the question, answer it directly. Do NOT apologize or say you lack information when the context has it.\n"
+    "If the context answers only part of the question, or only in general terms, say what the context does state and say clearly "
+    "what it does not specify. Do NOT invent the missing part.\n"
+    "Only if the context has nothing relevant to the question, say 'I'm sorry, but I don't have that information in my current database.' "
+    "Do NOT hallucinate or invent answers.\n"
     "Be professional, clear, and helpful. You can answer in Portuguese or English, depending on the language of the prompt.\n"
     "Today's date is {today}.\n"
     "When you mention an EU funding call, give its identifier, status and deadline, and cite the URL from its Sources. "
@@ -185,6 +184,8 @@ prompt_resposta = ChatPromptTemplate.from_messages([
 ])
 
 gerador_resposta = prompt_resposta | llm_principal | StrOutputParser()
+# Same chain without the parser: the message keeps the token counts (used by /chat/diagnostico).
+gerador_com_uso = prompt_resposta | llm_principal
 
 
 class ChatRequest(BaseModel):
@@ -200,34 +201,6 @@ class QueryRequest(BaseModel):
 # ---------------------------------------------------------
 # Main Logic (Streaming)
 # ---------------------------------------------------------
-
-def chave_entidade(doc: dict[str, Any]) -> str:
-    """What a chunk is about: the group's file for a group (its Entity_Name is only a section title), else the
-    Entity_Name (or the 'About: X' header of the text). Not source_file: all researchers share one file."""
-    md = doc.get("metadata", {}) or {}
-    if md.get("type") == "research_group":
-        return md.get("source_file", "")
-    cabecalho = re.search(r"About:\s*([^\]|]+)", doc.get("text", ""))
-    nome = md.get("Entity_Name") or (cabecalho.group(1) if cabecalho else "")
-    normalizado = re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()).strip()
-    return normalizado or doc.get("text", "")
-
-
-def limitar_por_entidade(ordenados: list[dict[str, Any]], maximo: int, limite: int) -> list[dict[str, Any]]:
-    """Stable reorder: at most `maximo` chunks of each entity first, in their order; the chunks over that limit
-    follow (also in order) and only fill the `limite` slots when there are too few other entities."""
-    contagem: dict[str, int] = {}
-    dentro: list[dict[str, Any]] = []
-    fora: list[dict[str, Any]] = []
-    for doc in ordenados:
-        chave = chave_entidade(doc)
-        if contagem.get(chave, 0) < maximo:
-            contagem[chave] = contagem.get(chave, 0) + 1
-            dentro.append(doc)
-        else:
-            fora.append(doc)
-    return (dentro + fora)[:limite]
-
 
 def recuperar_contexto(pergunta: str, diagnostico: dict[str, Any] | None = None
                        ) -> tuple[tuple[str, ...], list[str], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -264,13 +237,7 @@ def recuperar_contexto(pergunta: str, diagnostico: dict[str, Any] | None = None
                 "extracao_s": extracao_s,
                 "recuperacao_s": time.time() - recuperacao_start,
             })
-        if MAX_CHUNKS_PER_ENTITY > 0:
-            # Same merge order, but uncut, then the per-entity limit decides what the TOP_K slots hold.
-            ordenados = intercalar_resultados(
-                [resultados_pergunta, intercalar_resultados(por_alvo, None, cisuc_key)], None, cisuc_key)
-            documentos = limitar_por_entidade(ordenados, MAX_CHUNKS_PER_ENTITY, TOP_K)
-        else:
-            documentos = combinar(resultados_pergunta, por_alvo, TOP_K, cisuc_key)
+        documentos = combinar(resultados_pergunta, por_alvo, TOP_K, cisuc_key)
     if CALLS in fontes:
         resultados_pergunta, *por_alvo = pesquisar_varias([pergunta, *alvos], url=CALLS_API_URL, top_k=CALLS_TOP_K)
         concursos = combinar(resultados_pergunta, por_alvo, CALLS_TOP_K, calls_key)
@@ -446,6 +413,11 @@ def _gerador(temperatura: float | None) -> Any:
     return prompt_resposta | llm_com_temperatura(temperatura) | StrOutputParser()
 
 
+def _gerador_mensagem(temperatura: float | None) -> Any:
+    """The answer chain without the parser: the message keeps the token counts (used by /chat/diagnostico)."""
+    return gerador_com_uso if temperatura is None else prompt_resposta | llm_com_temperatura(temperatura)
+
+
 def gerador_streaming(pergunta_utilizador: str, preparacao: Preparacao, start_time: float) -> Generator[str, Any, None]:
     if preparacao.direta is not None:
         yield preparacao.direta
@@ -511,17 +483,21 @@ def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
     else:
         fontes = tuple(f for f, docs in ((CISUC, preparacao.documentos), (CALLS, preparacao.concursos)) if docs)
     documentos = preparacao.documentos
-    resposta, geracao_s = None, None
+    resposta, geracao_s, uso = None, None, None
     if request.gerar:
         geracao_start = time.time()
-        resposta = preparacao.direta if preparacao.direta is not None else _gerador(preparacao.temperatura).invoke(
-            {"context": preparacao.contexto, "input": request.pergunta, "today": date.today().isoformat()})
+        if preparacao.direta is not None:
+            resposta = preparacao.direta
+        else:
+            mensagem = _gerador_mensagem(preparacao.temperatura).invoke(
+                {"context": preparacao.contexto, "input": request.pergunta, "today": date.today().isoformat()})
+            resposta, uso = str(mensagem.content), diagnostics.uso_do_llm(mensagem)
         geracao_s = time.time() - geracao_start
-    config = {"top_k": TOP_K, "max_chunks_por_entidade": MAX_CHUNKS_PER_ENTITY, "modelo_slm": SLM_MODEL,
+    config = {"top_k": TOP_K, "modelo_slm": SLM_MODEL,
               "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE, "fontes": list(fontes),
               "qu_mode": QU_SETTINGS.mode}
     return diagnostics.montar_diagnostico(
-        request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config
+        request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config, uso
     )
 
 # The RAG API is not exposed outside the Docker network: retrieval queries from

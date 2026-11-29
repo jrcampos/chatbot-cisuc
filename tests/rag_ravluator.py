@@ -56,9 +56,19 @@ ORCHESTRATOR_RETRY_DELAY = int(os.environ["ORCHESTRATOR_RETRY_DELAY"])
 
 # Ficheiros de Estado (tests/qa_generation/output/, já gitignored)
 QA_GENERATION_OUTPUT_DIR = SCRIPT_DIR / "qa_generation" / "output"
-GROUND_TRUTH_FILE = QA_GENERATION_OUTPUT_DIR / "ragas_ground_truth.json"
-TEST_DATASET_FILE = QA_GENERATION_OUTPUT_DIR / "ragas_test_dataset.json"
-RESULTS_CSV = QA_GENERATION_OUTPUT_DIR / "ragas_evaluation_results.csv"
+def _caminho(variavel: str, padrao: Path) -> Path:
+    """Optional override of a state file by environment variable (relative paths start at the repository root).
+    Unset or empty: the default, so a plain run behaves exactly as before."""
+    valor = os.getenv(variavel, "").strip()
+    if not valor:
+        return padrao
+    caminho = Path(valor)
+    return caminho if caminho.is_absolute() else BASE_DIR / caminho
+
+
+GROUND_TRUTH_FILE = _caminho("RAGAS_GROUND_TRUTH_FILE", QA_GENERATION_OUTPUT_DIR / "ragas_ground_truth.json")
+TEST_DATASET_FILE = _caminho("RAGAS_TEST_DATASET_FILE", QA_GENERATION_OUTPUT_DIR / "ragas_test_dataset.json")
+RESULTS_CSV = _caminho("RAGAS_RESULTS_CSV", QA_GENERATION_OUTPUT_DIR / "ragas_evaluation_results.csv")
 LOGS_DIR = QA_GENERATION_OUTPUT_DIR / "logs"
 JUIZ_CACHE_DIR = Path(tempfile.gettempdir()) / "chatbot-cisuc-ragas-cache-juiz"
 

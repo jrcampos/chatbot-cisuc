@@ -14,10 +14,6 @@
 # It takes hours with answers on (DIAG_GENERATE=true); start it detached, e.g. in tmux, or
 #   nohup ./scripts/run-diagnostics.sh > .local/diagnostics.log 2>&1 &
 # Re-running resumes: questions already in traces.jsonl are skipped.
-# Second run with the per-entity limit on, into its own folder (the baseline stays untouched):
-#   DIAG_MAX_CHUNKS_PER_ENTITY=1 DIAG_OUT_DIR=.local/diagnostics-max1 ./scripts/run-diagnostics.sh
-# Generator prompt test (3 variants on the 150 cross questions, one folder each):
-#   for v in atual parcial separado; do DIAG_SCOPE=cross DIAG_PROMPT_VARIANT=$v DIAG_OUT_DIR=.local/diag-prompt-$v ./scripts/run-diagnostics.sh; done
 # Smoke test (5 questions): DIAG_LIMIT=5 DIAG_OUT_DIR=.local/diag-smoke ./scripts/run-diagnostics.sh
 # Only the report from an existing traces.jsonl: DIAG_ONLY_REPORT=true ./scripts/run-diagnostics.sh
 set -euo pipefail
@@ -54,7 +50,7 @@ for f in config/evaluation.env config/chatbot.env secrets/chatbot-common.env sec
 done
 
 ( load_env
-  for v in DIAG_OUT_DIR DIAG_GROUND_TRUTH_FILE DIAG_CORPUS_FILE DIAG_SCOPE DIAG_CONTROL_SIZE DIAG_SEED DIAG_GENERATE DIAG_LIMIT DIAG_TIMEOUT DIAG_RETRIES DIAG_RETRY_DELAY DIAG_MAX_CHUNKS_PER_ENTITY DIAG_PROMPT_VARIANT; do
+  for v in DIAG_OUT_DIR DIAG_GROUND_TRUTH_FILE DIAG_CORPUS_FILE DIAG_SCOPE DIAG_CONTROL_SIZE DIAG_SEED DIAG_GENERATE DIAG_LIMIT DIAG_TIMEOUT DIAG_RETRIES DIAG_RETRY_DELAY; do
     [[ -n "${!v:-}" ]] || die "$v is missing (config/evaluation.env)"
   done
   [[ -f "$DIAG_GROUND_TRUTH_FILE" ]] || die "ground truth $DIAG_GROUND_TRUTH_FILE not found (it is not versioned: copy it there)"
@@ -82,7 +78,7 @@ fi
 {
   echo "date: $(date '+%F %T')"
   echo "commit: $(git rev-parse HEAD), $(git status --porcelain | wc -l | tr -d ' ') uncommitted file(s)"
-  ( load_env; echo "scope: $DIAG_SCOPE | control size: $DIAG_CONTROL_SIZE | seed: $DIAG_SEED | generate: $DIAG_GENERATE | limit: $DIAG_LIMIT | max chunks per entity: $DIAG_MAX_CHUNKS_PER_ENTITY | prompt: $DIAG_PROMPT_VARIANT" )
+  ( load_env; echo "scope: $DIAG_SCOPE | control size: $DIAG_CONTROL_SIZE | seed: $DIAG_SEED | generate: $DIAG_GENERATE | limit: $DIAG_LIMIT" )
 } > "$OUT/run.txt"
 log "diagnostics started: $(tr '\n' ' ' < "$OUT/run.txt")"
 
@@ -95,8 +91,6 @@ services:
   orchestrator:
     environment:
       ORCH_DIAGNOSTICS: "true"
-      ORCH_MAX_CHUNKS_PER_ENTITY: "${DIAG_MAX_CHUNKS_PER_ENTITY}"
-      ORCH_PROMPT_VARIANT: "${DIAG_PROMPT_VARIANT}"
   rag_cisuc:
     environment:
       RAG_QUERY_CACHE_SIZE: "0"
@@ -121,11 +115,7 @@ done
 # Guard: the stack must really run with the flags it claims to (a wrong override would silently void the run).
 [[ "$(container_env orchestrator ORCH_DIAGNOSTICS)" == "true" ]] || die "ORCH_DIAGNOSTICS is not true in the orchestrator container"
 [[ "$(container_env rag_cisuc RAG_QUERY_CACHE_SIZE)" == "0" ]] || die "RAG_QUERY_CACHE_SIZE is not 0 in the rag container"
-eval "$(load_env; echo "WANT_CAP='$DIAG_MAX_CHUNKS_PER_ENTITY'")"
-[[ "$(container_env orchestrator ORCH_MAX_CHUNKS_PER_ENTITY)" == "$WANT_CAP" ]] || die "ORCH_MAX_CHUNKS_PER_ENTITY is not $WANT_CAP in the orchestrator container"
-eval "$(load_env; echo "WANT_PROMPT='$DIAG_PROMPT_VARIANT'")"
-[[ "$(container_env orchestrator ORCH_PROMPT_VARIANT)" == "$WANT_PROMPT" ]] || die "ORCH_PROMPT_VARIANT is not $WANT_PROMPT in the orchestrator container"
-log "flags verified: diagnostics=true cache=0 max_chunks_per_entity=$WANT_CAP prompt=$WANT_PROMPT"
+log "flags verified: diagnostics=true cache=0"
 
 # Keep the chat, SLM and embedding models loaded (the lab Ollama is shared and evicts idle models).
 ( load_env

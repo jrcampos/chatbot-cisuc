@@ -121,7 +121,7 @@ class TestValidateWhere:
         {"type": ""},
         {"type": [1]},
         {"type": []},
-        {"type": ["x"] * 51},
+        {"type": ["x"] * 401},
         {"type": "x" * 301},
         ["type"],
     ])

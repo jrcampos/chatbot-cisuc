@@ -31,6 +31,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from langchain_openai import ChatOpenAI
 import diagnostics
 from qu_integration import QUSettings, QueryUnderstanding
+from query_understanding.config import load_config
+from query_understanding.structured import SubQuery
 from rag_client import REQUEST_TIMEOUT, pesquisar, pesquisar_com_traco, pesquisar_varias, pesquisar_varias_com_traco
 from routing import (CALLS, CISUC, ROUTING_RULE, build_context, calls_key, cisuc_key, combinar, intercalar_resultados,
                      parse_targets)
@@ -76,6 +78,8 @@ print(f"       -> Gerador (Pesado): {LLM_MODEL}")
 
 # Query understanding (QU_MODE=off|shadow|on; see qu_integration.py)
 QU_SETTINGS: QUSettings = QUSettings.from_env()
+# Context size of the query-understanding call, reused by the keyword extraction of that path.
+QU_PLANNER_NUM_CTX: int = int(load_config()["extraction"]["llm"]["num_ctx"])
 qu: QueryUnderstanding | None = (
     QueryUnderstanding(QU_SETTINGS, ollama_url=os.environ.get("OLLAMA_URL")) if QU_SETTINGS.mode != "off" else None
 )
@@ -155,6 +159,10 @@ prompt_extracao = ChatPromptTemplate.from_messages([
     ("human", "{pergunta}")
 ])
 extrator_alvos = prompt_extracao | slm_extrator | StrOutputParser()
+# The same keyword extraction for the query-understanding path. With Ollama it uses the planner's context
+# size, so the shared small model is not reloaded between the two calls of one question.
+extrator_alvos_qu = extrator_alvos if LLM_PROVIDER == "openai" else prompt_extracao | ChatOllama(
+    base_url=OLLAMA_URL, model=SLM_MODEL, temperature=0.0, truncate=False, num_ctx=QU_PLANNER_NUM_CTX) | StrOutputParser()
 
 # 2. Final Answer Generator: Usamos o LLM Pesado aqui!
 system_prompt = (
@@ -301,6 +309,28 @@ def _por_entidade(resultados: list[dict[str, Any]], limite: int) -> list[dict[st
     return saida
 
 
+def _alternar(*grupos: list[Any]) -> list[Any]:
+    """Items of several lists taken in turn: a1, b1, a2, b2, ..."""
+    return [g[i] for i in range(max((len(g) for g in grupos), default=0)) for g in grupos if i < len(g)]
+
+
+def _consultas_qu(pergunta: str, planeadas: list[Any], palavras_chave: list[str]) -> list[tuple[str, Any]]:
+    """The searches of the query-understanding path, as (kind, sub-query): first the unfiltered full
+    question, then the off path's keyword searches alternating with the plan's searches, so neither kind
+    crowds the other out of the merge. A plan search identical to one already listed is dropped."""
+    pergunta_sq = SubQuery(pergunta, None, TOP_K)
+    vistos = {(pergunta, None)}
+    plano = []
+    for sq in planeadas:
+        chave = (sq.text, json.dumps(sq.where, sort_keys=True) if sq.where else None)
+        if chave not in vistos:
+            vistos.add(chave)
+            plano.append(("filtered" if sq.where else "plan", sq))
+    chave_palavras = [("keyword", SubQuery(p, None, TOP_K)) for p in dict.fromkeys(palavras_chave)
+                      if (p, None) not in vistos]
+    return [("pergunta", pergunta_sq), *_alternar(chave_palavras, plano)]
+
+
 def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Preparacao | None:
     """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path.
 
@@ -318,6 +348,16 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
     if direta is not None:
         qu.log(plano, pergunta, "on", (time.perf_counter() - inicio) * 1000)
         return Preparacao(direta=direta)
+    # The off path's keyword extraction, after the plan (both use the same small model: run together, one
+    # of them waits and the planner's time limit is hit). Its short per-keyword searches find chunks that
+    # mention an entity without being about it (a project naming a researcher).
+    try:
+        saida_slm = extrator_alvos_qu.invoke({"pergunta": pergunta}).strip()
+    except Exception as erro:  # noqa: BLE001 - the keywords are an addition: without them the plan's searches still run
+        print(f"[QU] keyword extraction failed: {erro}")
+        saida_slm = ""
+    _, palavras_chave = parse_targets(saida_slm, CALLS_ENABLED)
+    extracao_s = time.perf_counter() - inicio
 
     topicos = set(plano.get("topics") or [])
     usa_calls = CALLS_ENABLED and ("calls" in topicos or plano["intent"] == "web_fetch")
@@ -328,10 +368,11 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
     documentos: list[dict[str, Any]] = []
     concursos: list[dict[str, Any]] = []
     if CISUC in fontes:
+        consultas = _consultas_qu(pergunta, estruturado.queries, palavras_chave)
         listas = []
         tracos: list[dict[str, Any]] = []
         recuperacao_start = time.perf_counter()
-        for sq in estruturado.queries:
+        for _, sq in consultas:
             k = sq.top_k * 3 if sq.diversify else sq.top_k
             if diagnostico is None:
                 resultados = pesquisar(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
@@ -339,22 +380,29 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
                 resultados, traco = pesquisar_com_traco(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
                 tracos.append(traco)
             listas.append(_por_entidade(resultados, sq.top_k) if sq.diversify else resultados)
-        documentos = intercalar_resultados(listas, TOP_K, cisuc_key)
+        for (_, sq), lista in zip(consultas, listas):
+            if sq.clause is not None:  # a search over a set's members re-orders that set's rows
+                estruturado.clauses[sq.clause].prefer([str(d.get("metadata", {}).get("entity_id", "")) for d in lista])
+        # As in the off path: the full question gets half of the slots, the other searches share the rest.
+        documentos = combinar(listas[0], listas[1:], TOP_K, cisuc_key)
         if diagnostico is not None:
             diagnostico.update({
-                "saida_slm": json.dumps({k: plano.get(k) for k in ("intent", "operation", "topics")}, ensure_ascii=False),
-                "alvos": [e.get("name") or e["id"] for e in plano.get("entities", [])],
-                "consultas": [sq.text for sq in estruturado.queries],
+                "saida_slm": saida_slm,
+                "alvos": palavras_chave + [e.get("name") or e["id"] for e in plano.get("entities", [])],
+                "consultas": [sq.text for _, sq in consultas],
                 "tracos": tracos,
                 "resultados": listas,
-                "extracao_s": plano_s,
+                "extracao_s": extracao_s,
                 "recuperacao_s": time.perf_counter() - recuperacao_start,
                 "qu": {
                     "intent": plano["intent"], "operation": plano.get("operation"), "topics": plano.get("topics", []),
                     "entities": [{"id": e["id"], "type": e["type"], "name": e.get("name")} for e in plano.get("entities", [])],
                     "clauses": [{"mode": c.mode, "target": c.target, "n": len(c.ids), "exact": c.exact,
                                  "ids": c.ids[:200]} for c in estruturado.clauses],
-                    "filters": [sq.where for sq in estruturado.queries],
+                    "plan_s": plano_s,
+                    "keywords": palavras_chave,
+                    "query_kinds": [tipo for tipo, _ in consultas],
+                    "filters": [sq.where for _, sq in consultas],
                     "facts": estruturado.facts,
                     "temperature": qu.temperature(plano),
                 },

@@ -84,7 +84,8 @@ def test_who_works_on_area_is_a_set_with_counts_and_bounded_evidence():
     assert (c.mode, c.target, c.ids, c.exact) == ("set", "person", ["person:1", "person:2"], False)
     assert "2 researchers" in sp.facts and "By research group: AC 1, IS 1." in sp.facts
     assert "1 researchers have no area classification" not in sp.facts
-    assert sp.queries[0].where == {"entity_id": ["person:1"]} and sp.queries[0].diversify == "entity_id"
+    q = sp.queries[0]                     # one search over all members, evidence for at most 1 of them
+    assert (q.where, q.top_k, q.diversify) == ({"entity_id": ["person:1", "person:2"]}, 1, "entity_id")
     assert sp.queries[-1].where is None                                            # unfiltered search always kept
 
 
@@ -220,3 +221,38 @@ def test_named_person_with_a_group_is_about_the_person():
 def test_named_person_with_explicit_list_still_follows():
     p = plan("Which projects of the IS group does Ana Silva work on?", ["projects"], "list", ["person:1", "group:is"])
     assert compile_plan(p, STORE, Budget()).clauses[0].mode == "set"
+
+
+def test_rank_puts_the_entities_matching_the_question_first_and_is_stable_otherwise():
+    assert STORE.rank(["project:11", "project:10"], "the project funded by FCT") == ["project:10", "project:11"]
+    assert STORE.rank(["project:11", "project:10"], "projects running in 2019") == ["project:10", "project:11"]
+    assert STORE.rank(["project:11", "project:10"], "tell me about them") == ["project:11", "project:10"]
+    # words of the anchoring names do not count
+    assert STORE.rank(["project:11", "project:10"], "FCT", ignore={"fct"}) == ["project:11", "project:10"]
+
+
+def test_set_evidence_follows_relevance_not_id_order():
+    sp = compile_plan(plan("Which project of Bruno Costa was funded by FCT?", ["projects"], "lookup", ["person:2"]),
+                      STORE, Budget(evidence_entities=1))
+    clause = sp.clauses[0]
+    assert clause.mode == "set" and clause.ids[0] == "project:10"
+    # the set search covers every member, so retrieval (not the first ids) picks the evidence
+    assert sp.queries[0].where == {"entity_id": ["project:10", "project:11"]} and sp.queries[0].clause == 0
+    clause.prefer(["project:11"])                                     # the set search ranked P11 first
+    assert clause.ids == ["project:11", "project:10"]
+    assert clause.facts.index("P11") < clause.facts.index("P10") and "2 projects" in clause.facts
+
+
+def test_named_entities_get_their_own_search_also_in_a_set_and_are_not_duplicated():
+    p = plan("Which researchers of the AC group work with P10?", ["people"], "list", ["group:ac", "project:10"])
+    p["entities"].append(dict(p["entities"][0], ref="e3"))           # the same entity linked twice
+    p["clauses"][0]["entity_refs"].append("e3")
+    sp = compile_plan(p, STORE)
+    own = [q.where for q in sp.queries if q.where and isinstance(q.where.get("entity_id"), str)]
+    assert own == [{"entity_id": "group:ac"}, {"entity_id": "project:10"}]
+
+
+def test_an_unmatched_criterion_still_searches_the_named_entities():
+    sp = compile_plan(plan("Which projects besides P10 do zzqx?", ["projects"], "list", ["project:10"]), STORE)
+    assert sp.clauses[0].mode == "open"
+    assert [q.where for q in sp.queries] == [{"entity_id": "project:10"}, None]

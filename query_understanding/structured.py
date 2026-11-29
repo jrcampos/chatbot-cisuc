@@ -4,13 +4,15 @@ Each clause of the plan becomes one of:
 
     set      the answer is a set of entities: follow a relation from the named entities
              (group -> members, person -> projects, ...), and/or take the members of a research
-             area (with its sub-areas), then filter by years. The set is exact; it is rendered as
-             compact rows under a token budget (count + per-group breakdown + first rows), and
-             evidence is retrieved only for the first rows (one chunk per entity).
+             area (with its sub-areas), then filter by years. The set is exact; it is ordered by
+             relevance to the question (funder, dates, topics it names) and rendered as compact rows
+             under a token budget (count + per-group breakdown + first rows). Evidence is retrieved for
+             the first rows (one chunk per entity) and for each named entity (its own chunks).
     entity   the answer is about named entities: retrieval filtered to each entity's chunks
              (narrowed to a section when the question targets publications or projects), plus a
              short structured profile of each entity.
-    open     nothing structured to use: the unfiltered search on the whole question.
+    open     nothing structured to use: the unfiltered search on the whole question, plus a search
+             restricted to each named entity's chunks when the message names any.
 
 The unfiltered search on the whole question is always kept as an extra sub-query, so a wrong
 compilation can narrow the context but never empty it. When the plan routes to the funding calls
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,6 +86,9 @@ class Budget:
     max_fact_tokens: int = 1200
     evidence_entities: int = 8
     top_k: int = 15
+    anchor_chunks: int = 3
+    max_anchor_queries: int = 4
+    max_set_filter: int = 400       # ids in one filtered search over a set (the RAG accepts up to 400)
 
 
 @dataclass
@@ -92,6 +98,7 @@ class SubQuery:
     top_k: int
     source: str = "cisuc"
     diversify: str | None = None
+    clause: int | None = None       # index of the clause whose set this search ranks (None: not a set search)
 
 
 @dataclass
@@ -103,6 +110,18 @@ class ClauseResult:
     queries: list[SubQuery] = field(default_factory=list)
     exact: bool = True
     notes: list[str] = field(default_factory=list)
+    render: Callable[[list[str]], str] | None = field(default=None, repr=False)
+
+    def prefer(self, first: list[str]) -> None:
+        """Re-render a set with these ids first (in this order), the rest after in their current order:
+        the set search's ranking of the members decides which rows are shown and in what order."""
+        if self.render is None:
+            return
+        known = set(self.ids)
+        head = [i for i in dict.fromkeys(first) if i in known]
+        chosen = set(head)
+        self.ids = head + [i for i in self.ids if i not in chosen]
+        self.facts = self.render(self.ids)
 
 
 @dataclass
@@ -141,9 +160,16 @@ def _anchors(clause: dict[str, Any], plan: dict[str, Any], store: EntityStore) -
     refs = set(clause.get("entity_refs") or [])
     out = []
     for e in plan.get("entities") or []:
-        if (not refs or e.get("ref") in refs) and not e.get("ambiguous") and store.get(e.get("id", "")):
+        if (not refs or e.get("ref") in refs) and not e.get("ambiguous") and store.get(e.get("id", "")) \
+                and e["id"] not in out:
             out.append(e["id"])
     return out
+
+
+def _anchor_queries(text: str, anchors: list[str], budget: Budget) -> list[SubQuery]:
+    """One search restricted to each named entity's own chunks, so a named entity always has evidence
+    even when the clause's set is about other entities."""
+    return [SubQuery(text, {"entity_id": a}, budget.anchor_chunks) for a in anchors[: budget.max_anchor_queries]]
 
 
 def _years(plan: dict[str, Any]) -> tuple[int | None, int | None]:
@@ -239,7 +265,8 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
             if terms:
                 matched = store.match_terms(terms, target)
                 if not matched:
-                    return ClauseResult(mode="open", target=target, queries=[SubQuery(text, None, budget.top_k)],
+                    return ClauseResult(mode="open", target=target,
+                                        queries=[*_anchor_queries(text, anchors, budget), SubQuery(text, None, budget.top_k)],
                                         exact=False, notes=["criterion_unmatched"])
                 ids = matched
                 desc.append("matching '" + " ".join(terms) + "' in interests, topics or keywords")
@@ -260,41 +287,53 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
 
 def _render_set(text: str, target: str, ids: list[str], desc: list[str], exact: bool, notes: list[str],
                 store: EntityStore, budget: Budget, anchors: list[str]) -> ClauseResult:
-    lines, left_out = store.rows(ids, budget.max_rows, budget.max_fact_tokens)
+    # Before retrieval, order the set by the question's words found in the index fields (funder, dates,
+    # topics); the set search below then re-orders it by the members' own chunks (ClauseResult.prefer).
+    # A breakdown order (most researchers first) is the answer itself and is kept.
+    keep_order = any(n.startswith("breakdown:") for n in notes)
+    if not keep_order:
+        ids = store.rank(ids, text, ignore={w for a in anchors for w in _words(store.name(a))})
     if exact:
         kind = "Exact result"
     elif "keyword_match" in notes:
         kind = "Partial result (matched by keywords; others may exist)"
     else:
         kind = "Result (research areas classified automatically from profile text)"
-    head = f"{kind} from the CISUC structured index: {len(ids)} {LABEL[target]} ({'; '.join(desc)})."
-    parts = [head]
     override = next((n.split(":", 1)[1] for n in notes if n.startswith("breakdown:")), None)
-    if override:
-        parts.append(f"By research group: {override}.")
-    elif target in ("person", "project") and ids:
-        breakdown = store.group_breakdown(ids)
-        if breakdown:
-            parts.append("By research group: " + ", ".join(f"{k} {v}" for k, v in breakdown.items()) + ".")
     missing = next((n.split(":", 1)[1] for n in notes if n.startswith("unlabelled:")), None)
-    if missing:
-        parts.append(f"{missing} {LABEL[target]} have no area classification and may be missing from this list.")
-    if lines:
-        parts.append("\n".join(f"- {line}" for line in lines))
-    if left_out:
-        parts.append(f"... and {left_out} more not listed here; offer to narrow by group, area or years.")
-    if not ids:
-        parts.append("The structured index has no matching entries.")
-    shown = ids[: min(len(lines), budget.evidence_entities)]
+
+    def render(ordered: list[str]) -> str:
+        lines, left_out = store.rows(ordered, budget.max_rows, budget.max_fact_tokens)
+        parts = [f"{kind} from the CISUC structured index: {len(ordered)} {LABEL[target]} ({'; '.join(desc)})."]
+        if override:
+            parts.append(f"By research group: {override}.")
+        elif target in ("person", "project") and ordered:
+            breakdown = store.group_breakdown(ordered)
+            if breakdown:
+                parts.append("By research group: " + ", ".join(f"{k} {v}" for k, v in breakdown.items()) + ".")
+        if missing:
+            parts.append(f"{missing} {LABEL[target]} have no area classification and may be missing from this list.")
+        if lines:
+            parts.append("\n".join(f"- {line}" for line in lines))
+        if left_out:
+            parts.append(f"... and {left_out} more not listed here; offer to narrow by group, area or years.")
+        if not ordered:
+            parts.append("The structured index has no matching entries.")
+        return "\n".join(parts)
+
     queries = []
-    if shown and target in ("person", "project", "group"):
-        queries.append(SubQuery(text, {"entity_id": shown}, len(shown), diversify="entity_id"))
+    if ids and target in ("person", "project", "group"):
+        # The full retrieval (BM25 + vectors + reranker) with the question, restricted to the chunks of the
+        # set's members: it picks the members the question describes (funder, topic, dates), one chunk each.
+        queries.append(SubQuery(text, {"entity_id": ids[: budget.max_set_filter]}, budget.evidence_entities,
+                                diversify="entity_id", clause=-1))
+    queries += _anchor_queries(text, [a for a in anchors if a not in set(ids)], budget)
     owners = [a for a in anchors if type_of(a) == "person"]
     if target in SECTION_FOR_TARGET and owners:
         queries.append(SubQuery(text, {"entity_id": owners, "Section": SECTION_FOR_TARGET[target]}, budget.evidence_entities))
     queries.append(SubQuery(text, None, budget.top_k))
-    return ClauseResult(mode="set", target=target, ids=ids, facts="\n".join(parts), queries=queries,
-                        exact=exact, notes=notes)
+    return ClauseResult(mode="set", target=target, ids=ids, facts=render(ids), queries=queries, exact=exact,
+                        notes=notes, render=None if keep_order else render)
 
 
 def _render_entities(text: str, anchors: list[str], target: str | None, store: EntityStore,
@@ -326,6 +365,10 @@ def compile_plan(plan: dict[str, Any], store: EntityStore, budget: Budget | None
     clauses = plan.get("clauses") or [{"text": plan.get("query", ""), "entity_refs": [], "topics": plan.get("topics", []),
                                         "operation": plan.get("operation")}]
     results = [compile_clause(c, plan, store, budget) for c in clauses]
+    for n, result in enumerate(results):
+        for q in result.queries:
+            if q.clause is not None:
+                q.clause = n
     calls_query = None
     if calls_enabled and ("calls" in (plan.get("topics") or []) or plan.get("intent") == "web_fetch"):
         anchors = [a for c in clauses for a in _anchors(c, plan, store)]

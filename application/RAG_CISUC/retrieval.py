@@ -222,7 +222,7 @@ WHERE_KEYS: frozenset[str] = frozenset({"type", "Entity_Name", "Section", "Item_
                                         "entity_id", "entity_type", "project_id", "group"})
 # 'group' is not a stored key: chunks carry one boolean `group_<acronym>` per research group.
 GROUP_KEY = "group"
-MAX_WHERE_VALUES: int = 50
+MAX_WHERE_VALUES: int = 400  # a whole relation set (all projects: 388) in one search
 MAX_WHERE_VALUE_CHARS: int = 300
 _BM25_SUBSET_CACHE_MAX: int = 64
 _bm25_subset_cache: OrderedDict[str, BM25Retriever | None] = OrderedDict()

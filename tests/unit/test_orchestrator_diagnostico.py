@@ -193,3 +193,15 @@ class TestLimitePorEntidade:
         assert orchestrator.chave_entidade(pessoa) == orchestrator.chave_entidade(outra) == "joao silva"
         assert orchestrator.chave_entidade(grupo) == "p/enriched_sse.md"
         assert orchestrator.chave_entidade(com_cabecalho) == "ana silva"
+
+
+def test_qu_searches_keep_the_keywords_and_alternate_them_with_the_plan():
+    from query_understanding.structured import SubQuery
+    planeadas = [SubQuery("q", {"entity_id": "person:1"}, 3), SubQuery("q", {"entity_id": "person:2"}, 3),
+                 SubQuery("q", None, 4)]
+    consultas = orchestrator._consultas_qu("q", planeadas, ["Ana", "XPTO", "Ana"])
+    assert [(tipo, sq.text, sq.where) for tipo, sq in consultas] == [
+        ("pergunta", "q", None),
+        ("keyword", "Ana", None), ("filtered", "q", {"entity_id": "person:1"}),
+        ("keyword", "XPTO", None), ("filtered", "q", {"entity_id": "person:2"}),
+    ]

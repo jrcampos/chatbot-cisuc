@@ -7,11 +7,13 @@ exact and deterministic; text retrieval only supplies evidence for entities foun
     members(area, population)    people/projects labelled with an area or any of its sub-areas
     follow(ids, relation)        one hop over a typed relation (see RELATIONS)
     filter_years(ids, lo, hi)    projects active / publications published in a year range
+    rank(ids, text)              the same ids, most relevant to a text first (funder, dates, topics...)
     rows(ids, budget)            one compact line per entity, cut to a token budget
 """
 from __future__ import annotations
 
 import json
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -64,6 +66,7 @@ class EntityStore:
             ((_norm(a), key) for key, spec in self.areas.items() for a in [spec["name"], *spec.get("aliases", [])]),
             key=lambda pair: -len(pair[0]))
         self.version = index.get("version")
+        self._idf_cache: dict[str, dict[str, float]] = {}
 
     @classmethod
     def load(cls, index_path: Path, taxonomy_path: Path | None = None) -> EntityStore:
@@ -138,6 +141,41 @@ class EntityStore:
             if hits >= need:
                 scored.append((-hits, i))
         return [i for _, i in sorted(scored)]
+
+    def _descriptive_words(self, entity_id: str) -> set[str]:
+        e = self.get(entity_id) or {}
+        parts = [e.get("name"), e.get("title"), e.get("acronym"), e.get("funder"), e.get("start"), e.get("end"),
+                 e.get("venue"), str(e.get("year") or ""),
+                 *(e.get("keywords") or []), *(e.get("topics") or []), *(e.get("interests") or [])]
+        return set(_norm(" ".join(str(p) for p in parts if p)).split())
+
+    def _idf(self, population: str) -> dict[str, float]:
+        cache = self._idf_cache
+        if population not in cache:
+            ids = list(self.index.get(COLLECTION.get(population, ""), {}))
+            df: Counter[str] = Counter()
+            for i in ids:
+                df.update(self._descriptive_words(i))
+            n = max(1, len(ids))
+            cache[population] = {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()}
+        return cache[population]
+
+    def rank(self, ids: list[str], text: str, ignore: set[str] | None = None) -> list[str]:
+        """The same ids, most relevant to the text first: the sum of the inverse document frequency of the
+        text's words found in each entity's title/name, funder, dates, keywords, topics and interests.
+        Words in `ignore` (the names of the entities the text is anchored on) do not count. Stable: equal
+        scores keep the given order, so a text with no matching word leaves the order unchanged."""
+        if len(ids) < 2:
+            return list(ids)
+        words = {w for w in _norm(text).split() if (len(w) > 2 or w.isdigit()) and w not in (ignore or set())}
+        if not words:
+            return list(ids)
+        scored = []
+        for pos, i in enumerate(ids):
+            idf = self._idf(type_of(i))
+            score = sum(idf.get(w, 0.0) for w in words & self._descriptive_words(i))
+            scored.append((-score, pos, i))
+        return [i for _, _, i in sorted(scored)]
 
     def all_of(self, population: str) -> list[str]:
         return sorted(self.index.get(COLLECTION[population], {}))

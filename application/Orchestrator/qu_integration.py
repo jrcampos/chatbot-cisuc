@@ -108,7 +108,7 @@ class QueryUnderstanding:
         version = inv.get("manifest", {}).get("source", {}).get("corpus_sha256", "")[:12]
         with (CONFIG_DIR / "taxonomy.yaml").open(encoding="utf-8") as fh:
             taxonomy = yaml.safe_load(fh)
-        self.store = EntityStore(index, taxonomy)
+        self.store = EntityStore(index, taxonomy, programmes=self.cfg.get("_lists", {}).get("programme", []))
         self.planner = SingleCallPlanner(self.cfg, linker, inv, extractor, inventory_version=version)
         print(f"[QU] pronto: modo={self.s.mode} modelo={self.s.model or '-'} "
               f"entidades={index.get('counts')}", flush=True)

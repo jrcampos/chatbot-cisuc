@@ -18,8 +18,8 @@ web_fetch_topics:
 
 llm:
   temperature: 0
-  num_predict: 320          # hard bound on generated tokens (a full plan is ~60-180 tokens)
-  num_ctx: 4096
+  num_predict: 512          # hard bound on generated tokens (a full plan with a retrieval map is ~100-350 tokens)
+  num_ctx: 6144             # system prompt + 21 examples (~4.3k tokens) + the answer (<= num_predict)
   timeout_s: 3.5            # read timeout of the single call (budget: p95 <= 2.5 s); over it -> rules fallback
   connect_timeout_s: 1.0
   max_query_chars: 600      # the user message is cut to this before it reaches the model
@@ -32,7 +32,7 @@ llm:
 # frozen holdout and vague slices). The order is fixed so the prompt prefix is byte-identical
 # across requests (Ollama reuses the KV cache of an identical prefix).
 fewshot_file: fewshot.yaml
-max_fewshot: 17
+max_fewshot: 21
 
 # How the plan's topics combine the model's topics with the deterministic topic cues (cues.yaml):
 #   llm (model only) | union (both, model first) | rules_first (cues when they fire, else the model)

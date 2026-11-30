@@ -25,6 +25,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from .entity_store import EntityStore, estimate_tokens, type_of
@@ -278,6 +279,9 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
         ids = store.filter_years(ids, lo, hi)
         if lo is not None or hi is not None:
             desc.append(f"years {lo or '...'}-{hi or '...'}")
+        if target == "project":
+            c = plan.get("constraints") or {}
+            ids = _hard_filters(ids, {"programme": c.get("programme"), "status": c.get("status")}, store, desc, notes)
         return _render_set(text, target, ids, desc, exact, notes, store, budget, anchors)
 
     if anchors:
@@ -359,12 +363,109 @@ def _render_entities(text: str, anchors: list[str], target: str | None, store: E
     return ClauseResult(mode="entity", target=target, ids=anchors, facts=block, queries=queries)
 
 
+# relation name of the retrieval map -> relation target in the entity store
+MAP_STEP = {"projects": "project", "publications": "publication", "coauthors": "person", "groups": "group",
+            "people": "person", "leaders": "leader"}
+STEP_LABEL = {"projects": "projects", "publications": "publications", "coauthors": "co-authors",
+              "groups": "groups", "people": "members", "leaders": "leaders"}
+
+
+def _hard_filters(ids: list[str], filters: dict[str, Any], store: EntityStore, desc: list[str],
+                  notes: list[str]) -> list[str]:
+    """Programme and status filters on a set of projects. A filter that would empty the set is not applied
+    (a funder written differently, or not in the programme list): the set search still ranks the members."""
+    for name, apply in (("programme", lambda x, v: store.filter_programme(x, v)),
+                        ("status", lambda x, v: store.filter_status(x, v, date.today().isoformat()))):
+        value = filters.get(name)
+        if not value:
+            continue
+        kept = apply(ids, value)
+        label = ", ".join(value) if isinstance(value, list) else value
+        if kept:
+            ids = kept
+            desc.append(f"{name} {label}")
+        else:
+            notes.append(f"{name}_filter_relaxed")
+    return ids
+
+
+def compile_map(plan: dict[str, Any], store: EntityStore, budget: Budget) -> tuple[list[ClauseResult], set[str]]:
+    """The sets of the model's retrieval map (checked by the planner): each branch follows its path from its
+    entity, then its filters; `combine` joins the branches that reach the same type (intersect / union) or
+    keeps them apart. Each set is ranked by the retrieval over its members with the branch keywords and the
+    question. Returns the clause results and the entity ids the map starts from."""
+    by_ref = {e["ref"]: e["id"] for e in plan.get("entities") or [] if store.get(e.get("id", ""))}
+    query = plan.get("query", "")
+    lo, hi = _years(plan)
+    built = []
+    for b in plan.get("retrieval") or []:
+        anchor = by_ref.get(b["refs"][0])
+        if not anchor:
+            continue
+        ids, desc, notes = [anchor], [], ["map"]
+        for step in b["path"]:
+            ids = [i for i in store.follow(ids, MAP_STEP[step]) if i != anchor]
+        desc.append(" of ".join(STEP_LABEL[s] for s in reversed(b["path"])) + " of " + store.name(anchor))
+        f = b.get("filters") or {}
+        yl, yh = f.get("year_from", lo), f.get("year_to", hi)
+        if yl is not None or yh is not None:
+            ids = store.filter_years(ids, yl, yh) or ids
+            desc.append(f"years {yl or '...'}-{yh or '...'}")
+        ids = _hard_filters(ids, f, store, desc, notes)
+        built.append({"anchor": anchor, "target": b["target"], "ids": ids, "desc": desc, "notes": notes,
+                      "keywords": list(b.get("keywords") or [])})
+    if not built:
+        return [], set()
+    combine = plan.get("combine", "separate")
+    if combine in ("intersect", "union"):
+        joined = []
+        for target in dict.fromkeys(x["target"] for x in built):
+            same = [x for x in built if x["target"] == target]
+            sets = [set(x["ids"]) for x in same]
+            members = set.intersection(*sets) if combine == "intersect" else set.union(*sets)
+            if not members and len(same) > 1:
+                # nothing in common (or a comparison read as an intersection): each branch's set is shown,
+                # with the fact that none of their items is shared
+                for x in same:
+                    joined.append(dict(x, desc=x["desc"] + ["none of them shared with the other branches"],
+                                       notes=x["notes"] + ["map_intersect_empty"]))
+                continue
+            first = [i for x in same for i in x["ids"]]
+            joined.append({"anchor": None, "anchors": [x["anchor"] for x in same], "target": target,
+                           "ids": [i for i in dict.fromkeys(first) if i in members],
+                           "desc": [(" and " if combine == "intersect" else " or ").join("; ".join(x["desc"]) for x in same)]
+                           + (["in common"] if combine == "intersect" and len(same) > 1 else []),
+                           "notes": ["map", f"map_{combine}"],
+                           "keywords": list(dict.fromkeys(k for x in same for k in x["keywords"]))})
+        built = joined
+    share = len(built)
+    part = Budget(max_rows=max(8, budget.max_rows // share), max_fact_tokens=max(300, budget.max_fact_tokens // share),
+                  evidence_entities=max(4, budget.evidence_entities // share), top_k=budget.top_k,
+                  anchor_chunks=budget.anchor_chunks, max_anchor_queries=budget.max_anchor_queries,
+                  max_set_filter=budget.max_set_filter)
+    results = []
+    for x in built:
+        anchors = x.get("anchors") or [x["anchor"]]
+        text = (". ".join(x["keywords"]) + ". " + query) if x["keywords"] else query
+        results.append(_render_set(text, x["target"], x["ids"], x["desc"], True, x["notes"], store, part, anchors))
+    return results, {a for x in built for a in (x.get("anchors") or [x["anchor"]])}
+
+
 def compile_plan(plan: dict[str, Any], store: EntityStore, budget: Budget | None = None,
                  calls_enabled: bool = False) -> StructuredPlan:
     budget = budget or Budget()
     clauses = plan.get("clauses") or [{"text": plan.get("query", ""), "entity_refs": [], "topics": plan.get("topics", []),
                                         "operation": plan.get("operation")}]
-    results = [compile_clause(c, plan, store, budget) for c in clauses]
+    # The model's retrieval map adds to the relations derived from the entities' types: a derived set whose
+    # target the map does not reach, or a clause about entities the map does not start from, is kept too
+    # (the map can cover only part of a question, or aim at the wrong type).
+    results, mapped = compile_map(plan, store, budget)
+    reached = {r.target for r in results}
+    for c in clauses:
+        derived = compile_clause(c, plan, store, budget)
+        if not results or not set(_anchors(c, plan, store)) <= mapped \
+                or (derived.mode == "set" and derived.target not in reached):
+            results.append(derived)
     for n, result in enumerate(results):
         for q in result.queries:
             if q.clause is not None:

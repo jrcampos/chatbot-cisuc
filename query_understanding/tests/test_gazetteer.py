@@ -63,3 +63,18 @@ def test_ids_are_canonical_and_stable():
     assert a["manifest"]["source"]["entity_set_sha256"] == b["manifest"]["source"]["entity_set_sha256"]
     no_id = [{"id": "x", "text": "## Ana Nova\n", "metadata": {"type": "researcher_profile", "Entity_Name": "Ana Nova"}}]
     assert build_from_chunks(no_id, CONFIG_DIR)["people"][0]["id"] == "person:ana-nova"
+
+
+def test_project_short_names_cover_the_title_formats_of_the_index():
+    from query_understanding.inventory import generate_project_aliases
+
+    def short(title):
+        return [a for a, kind in generate_project_aliases(title) if kind == "acronym"]
+    assert short("AdaptDB: Auto-Adaptability of Database Server") == ["adaptdb"]           # colon, no space before
+    assert short("BIOINK- Incremental Kernel Learning") == ["bioink"]                       # dash, no space before
+    assert short("ICT FP7 GINSENG - Performance Control in WSN") == ["ict fp7 ginseng", "ginseng"]
+    assert short("HeartWays (FP7) - Advanced solution for Cardiac Patients") == ["heartways"]
+    assert short("Software Technology for an Evolutionary Partnership (CRITICAL STEP)") == ["critical step"]
+    assert short("IST FP6 MyHeart") == ["myheart"]                                            # no separator
+    assert short("COST Action 282 - Knowledge Exploration") == ["cost action 282"]           # never a bare number
+    assert short("Middleware for Wireless Sensor Networks") == []                             # a plain title

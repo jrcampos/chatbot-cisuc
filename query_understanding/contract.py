@@ -9,12 +9,24 @@ The model output, for the whole message:
      "operation": "list",                      # lookup | list | count | describe | compare | navigate
      "topics": [],                             # web_fetch only: which capabilities of the plugin
      "entities": [{"type": "group", "value": "IS", "role": "filter"}],
-     "constraints": {}, "clauses": [], "ambiguity": "none", "confidence": "high"}
+     "constraints": {}, "clauses": [],
+     "retrieval": [{"from": 0, "path": ["projects"], "filters": {"programme": ["fct"]},
+                    "keywords": ["web services"]}],
+     "combine": "separate", "ambiguity": "none", "confidence": "high"}
 
 ``domain`` names what the answer is about; ``entities`` name what the message mentions. When the two
 differ (domain projects, entity a group) the planner follows the relation between them. A
 ``research_area`` entity is a set defined by a field ("people who work on AI"). Everything after
 parsing (linking values to ids, the safety gate, relations, budgets) is deterministic code.
+
+``retrieval`` is the model's map of how to reach the answer through the relations of the NAMED
+entities: one branch per chain to follow, from an entity (its index), along a path of one or two
+relations from a closed list per entity type, with optional hard filters (programme, status, years)
+and up to four keywords copied from the message that describe the items reached. ``combine`` says how
+the branches' results relate (each answers a part, items in common, or all of them). Code checks every
+branch against the entity's type and the message, follows the relations in the index and ranks each
+set with the retrieval; an invalid branch is dropped and the plan falls back to the relation derived
+from the entities' types.
 
 ``from_merged`` turns a validated output into the planner's internal extraction (intent, topics,
 spans, sub_queries), so the rest of the pipeline is unchanged; ``to_merged`` converts the few-shot
@@ -23,12 +35,26 @@ examples, which are kept in the internal format.
 from __future__ import annotations
 
 import copy
+import unicodedata
 from typing import Any
 
 GATES = ["proceed", "forbidden", "off_topic", "clarification"]
 ROUTES = ["information_retrieval", "web_fetch", "none"]
 OPERATIONS_EXTRA = {"navigate": "where to find a page, link, contact, or how to apply or join"}
 GATE_INTENTS = {"forbidden", "off_topic", "clarification"}
+# Relations the retrieval map may follow, per entity type: relation name -> type of the items reached.
+MAP_RELATIONS: dict[str, dict[str, str]] = {
+    "person": {"projects": "project", "publications": "publication", "coauthors": "person", "groups": "group"},
+    "project": {"people": "person", "groups": "group"},
+    "group": {"people": "person", "projects": "project", "leaders": "person"},
+}
+MAP_COMBINE = {"separate": "each branch answers its own part of the question",
+               "intersect": "only the items reached by every branch (in common, both, together, also)",
+               "union": "all the items reached by any branch"}
+MAP_STATUS = ["ongoing", "finished"]
+MAX_MAP_BRANCHES = 4
+MAX_MAP_HOPS = 2
+MAX_MAP_KEYWORDS = 4
 
 
 def _domains(cfg: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -86,10 +112,25 @@ def merged_schema(cfg: dict[str, Any], constraint_props: dict[str, Any]) -> dict
                          "items": {"type": "integer", "minimum": 0, "maximum": max_e - 1}},
         },
     }
+    relation_names = sorted({r for rels in MAP_RELATIONS.values() for r in rels})
+    filters: dict[str, Any] = {"status": {"enum": MAP_STATUS}}
+    for k in ("programme", "year_from", "year_to"):
+        if k in constraint_props:
+            filters[k] = constraint_props[k]
+    branch = {
+        "type": "object", "additionalProperties": False, "required": ["from", "path", "filters", "keywords"],
+        "properties": {
+            "from": {"type": "integer", "minimum": 0, "maximum": max_e - 1},
+            "path": {"type": "array", "minItems": 1, "maxItems": MAX_MAP_HOPS, "items": {"enum": relation_names}},
+            "filters": {"type": "object", "additionalProperties": False, "properties": filters},
+            "keywords": {"type": "array", "maxItems": MAX_MAP_KEYWORDS,
+                         "items": {"type": "string", "minLength": 2, "maxLength": 60}},
+        },
+    }
     return {
         "type": "object", "additionalProperties": False,
         "required": ["gate", "route", "domain", "other_domains", "operation", "topics", "entities", "constraints",
-                     "clauses", "ambiguity", "confidence"],
+                     "clauses", "retrieval", "combine", "ambiguity", "confidence"],
         "properties": {
             "gate": {"enum": GATES},
             "route": {"enum": ROUTES},
@@ -100,6 +141,8 @@ def merged_schema(cfg: dict[str, Any], constraint_props: dict[str, Any]) -> dict
             "entities": {"type": "array", "maxItems": max_e, "items": entity},
             "constraints": {"type": "object", "additionalProperties": False, "properties": constraint_props},
             "clauses": {"type": "array", "maxItems": int(ex["max_clauses"]), "items": clause},
+            "retrieval": {"type": "array", "maxItems": MAX_MAP_BRANCHES, "items": branch},
+            "combine": {"enum": list(MAP_COMBINE)},
             "ambiguity": {"enum": list(ex["ambiguity_kinds"])},
             "confidence": {"enum": list(ex["confidence_levels"])},
         },
@@ -143,6 +186,17 @@ def merged_prompt(cfg: dict[str, Any]) -> str:
         ("clauses: [] when the message asks one thing. When it asks SEVERAL different things, one item per "
          f"question (max {ex['max_clauses']}), each with its own route, domain, operation and the indexes "
          "(0-based) of ITS entities."),
+        ("retrieval: the map of how to reach the answer through the relations of the NAMED entities "
+         f"(person, project, group). One item per chain of relations to follow (max {MAX_MAP_BRANCHES}): "
+         "from = index (0-based) of the named entity it starts at; path = the relations to follow, in order, "
+         f"1 or {MAX_MAP_HOPS} steps, allowed per type: "
+         + "; ".join(f"{t}: {', '.join(r)}" for t, r in MAP_RELATIONS.items())
+         + "; filters = only what the message states about the items reached (programme, status "
+         + "/".join(MAP_STATUS) + ", year_from, year_to), else {}; keywords = up to "
+         f"{MAX_MAP_KEYWORDS} short phrases COPIED from the message that describe the items reached "
+         "(topic, funder, title words), not the names of the entities. [] when the answer is about the named "
+         "entities themselves and no relation is needed."),
+        "combine: " + "; ".join(f"{k} = {v}" for k, v in MAP_COMBINE.items()) + ".",
         "ambiguity: " + "; ".join(f"{k} = {v}" for k, v in ex["ambiguity_kinds"].items()),
         "confidence: " + ", ".join(ex["confidence_levels"]) + ".",
     ]
@@ -186,6 +240,49 @@ def validate_merged(obj: dict[str, Any]) -> None:
     for i, e in enumerate(obj["entities"]):
         if e["type"] == "descriptor" and "criteria" not in e:
             raise ValueError(f"entities/{i}: descriptor without criteria")
+    # retrieval branches are checked one by one in code (check_map): a bad branch is dropped, not fatal
+
+
+def check_map(obj: dict[str, Any], query: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """The valid branches of the retrieval map, and notes on the dropped ones. A branch must start at a named
+    entity whose type has every relation of its path (each step from the type reached by the previous one);
+    a keyword must share a word with the message (else it is dropped, the branch is kept)."""
+    keep, notes = [], []
+    for i, b in enumerate(obj.get("retrieval") or []):
+        if b["from"] >= len(obj["entities"]):
+            notes.append(f"map_branch_{i}:from_out_of_range")
+            continue
+        t = path_target(obj["entities"][b["from"]]["type"], b["path"])
+        if t is None:
+            notes.append(f"map_branch_{i}:invalid_path")
+            continue
+        kws = keywords_in(b["keywords"], query)
+        if len(kws) < len(b["keywords"]):
+            notes.append(f"map_branch_{i}:keywords_not_in_message")
+        keep.append({"from": b["from"], "path": list(b["path"]), "target": t,
+                     "filters": dict(b.get("filters") or {}), "keywords": kws})
+    return keep, notes
+
+
+def path_target(entity_type: str, path: list[str]) -> str | None:
+    """Type of the items a path reaches from an entity type, or None when a step is not allowed there."""
+    t = entity_type
+    for step in path:
+        if step not in MAP_RELATIONS.get(t, {}):
+            return None
+        t = MAP_RELATIONS[t][step]
+    return t
+
+
+def keywords_in(keywords: list[str], query: str) -> list[str]:
+    """The keywords that share a word with the message (the others were not copied from it)."""
+    words = set(_norm_words(query))
+    return [k for k in keywords if set(_norm_words(k)) & words]
+
+
+def _norm_words(text: str) -> list[str]:
+    s = "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c)).lower()
+    return [w for w in "".join(c if c.isalnum() else " " for c in s).split() if len(w) > 2]
 
 
 def from_merged(obj: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
@@ -216,12 +313,15 @@ def from_merged(obj: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         "sub_queries": subs,
         "ambiguity": obj["ambiguity"],
         "confidence": obj["confidence"],
-        "_merged": {"route": obj["route"], "domain": domain, "topics": list(obj["topics"]), "gate": obj["gate"]},
+        "_merged": {"route": obj["route"], "domain": domain, "topics": list(obj["topics"]), "gate": obj["gate"],
+                    "retrieval": copy.deepcopy(obj.get("retrieval") or []), "combine": obj.get("combine", "separate")},
     }
 
 
-def to_merged(old: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
-    """An internal-format extraction (few-shot examples) -> the merged contract."""
+def to_merged(old: dict[str, Any], cfg: dict[str, Any], retrieval: list[dict[str, Any]] | None = None,
+              combine: str = "separate") -> dict[str, Any]:
+    """An internal-format extraction (few-shot examples) -> the merged contract. The retrieval map is not in
+    the internal format: a few-shot example gives it next to its output."""
     ir, wf = _domains(cfg)
     intent = old["intent"]
     gate = intent if intent in GATE_INTENTS else "proceed"
@@ -257,4 +357,5 @@ def to_merged(old: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
                         "entities": list(sq["entities"])})
     return {"gate": gate, "route": route, "domain": domain, "other_domains": others, "operation": op,
             "topics": [], "entities": entities, "constraints": copy.deepcopy(old.get("constraints") or {}),
-            "clauses": clauses, "ambiguity": old["ambiguity"], "confidence": old["confidence"]}
+            "clauses": clauses, "retrieval": copy.deepcopy(retrieval or []), "combine": combine,
+            "ambiguity": old["ambiguity"], "confidence": old["confidence"]}

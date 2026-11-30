@@ -15,7 +15,7 @@ CFG = load_config()
 def merged(**kw):
     base = {"gate": "proceed", "route": "information_retrieval", "domain": "people", "other_domains": [],
             "operation": "lookup", "topics": [], "entities": [], "constraints": {}, "clauses": [],
-            "ambiguity": "none", "confidence": "high"}
+            "retrieval": [], "combine": "separate", "ambiguity": "none", "confidence": "high"}
     base.update(kw)
     return base
 
@@ -78,3 +78,25 @@ def test_schema_rejects_unknown_domains_and_extra_fields():
     for bad in (merged(domain="weather"), dict(merged(), intent="fact_lookup")):
         with pytest.raises(ExtractionError):
             validate_extraction(copy.deepcopy(bad), CFG)
+
+
+def test_map_paths_are_checked_against_the_entity_type():
+    from query_understanding.contract import check_map, path_target
+    assert path_target("group", ["people", "projects"]) == "project"
+    assert path_target("project", ["coauthors"]) is None
+    obj = merged(entities=[{"type": "person", "value": "Ana Silva", "role": "filter"}], retrieval=[
+        {"from": 0, "path": ["projects"], "filters": {}, "keywords": ["web services", "quantum"]},
+        {"from": 0, "path": ["leaders"], "filters": {}, "keywords": []},
+        {"from": 3, "path": ["projects"], "filters": {}, "keywords": []}], combine="separate")
+    kept, notes = check_map(obj, "Which projects of Ana Silva are on web services?")
+    assert kept == [{"from": 0, "path": ["projects"], "target": "project", "filters": {}, "keywords": ["web services"]}]
+    assert notes == ["map_branch_0:keywords_not_in_message", "map_branch_1:invalid_path", "map_branch_2:from_out_of_range"]
+
+
+def test_the_map_reaches_the_planner_extraction():
+    obj = merged(domain="projects", operation="list",
+                 entities=[{"type": "person", "value": "Ana Silva", "role": "filter"}],
+                 retrieval=[{"from": 0, "path": ["projects"], "filters": {"programme": ["fct"]}, "keywords": []}],
+                 combine="separate")
+    out = validate_extraction(copy.deepcopy(obj), CFG)
+    assert out["_merged"]["retrieval"][0]["path"] == ["projects"] and out["_merged"]["combine"] == "separate"

@@ -303,3 +303,20 @@ def test_long_project_title_span_is_grounded():
     pl = SingleCallPlanner(cfg, linker, inv, FakeExtractor({q: ext(intent="explanation", operation="describe",
                                                                    entities=[ent(title, "project")])}), today=TODAY)
     assert [e["id"] for e in pl.plan(q)["entities"]] == ["project:999"]
+
+
+def test_the_retrieval_map_is_linked_and_checked_by_code():
+    q = "Which FCT projects of João Barata are about games? Also the H2020 ones."
+    e = ext(operation="list", topics=["projects"], entities=[ent("João Barata", "person", "filter")])
+    e["_merged"] = {"route": "information_retrieval", "domain": "projects", "topics": [], "gate": "proceed",
+                    "combine": "separate", "retrieval": [
+                        {"from": 0, "path": ["projects"], "filters": {"programme": ["fct", "erc"], "status": "ongoing"},
+                         "keywords": ["games", "blockchain"]},
+                        {"from": 0, "path": ["leaders"], "filters": {}, "keywords": []},
+                        {"from": 5, "path": ["projects"], "filters": {}, "keywords": []}]}
+    p = plan_for(q, e)
+    assert p["retrieval"] == [{"refs": ["e1"], "path": ["projects"], "target": "project",
+                               "filters": {"programme": ["fct"]}, "keywords": ["games"]}]
+    assert p["combine"] == "separate"
+    assert p["map_notes"] == ["map_branch_0:filter_not_in_message", "map_branch_1:invalid_path",
+                              "map_branch_2:entity_not_linked"]

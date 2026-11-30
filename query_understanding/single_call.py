@@ -34,6 +34,7 @@ from . import rules
 from .aggregate import Aggregator
 from .config import rule_gate_intents
 from .constraints import extract_constraints
+from .contract import keywords_in, path_target
 from .extractor import ExtractorError
 from .grounding import ground_entities
 from .linker import EntityLinker
@@ -282,8 +283,57 @@ class SingleCallPlanner:
                 c["answerability"] = {"mode": "retrieve", "reason": "list too long to enumerate"}
         plan["clauses"] = clauses
         plan["sub_queries"] = self._retrieval(clauses, entities, notes)
+        map_notes: list[str] = []
+        retrieval_map = self._retrieval_map(q, ext, mentions, ref_of, entities, constraints, map_notes)
+        if retrieval_map:
+            plan["retrieval"] = retrieval_map
+            plan["combine"] = (ext.get("_merged") or {}).get("combine", "separate")
+        if map_notes:
+            plan["map_notes"] = [n[:80] for n in map_notes][:8]
         self._unapplied(plan)
         return plan
+
+    def _retrieval_map(self, q: str, ext: dict[str, Any], mentions: list[dict[str, Any]], ref_of: dict[int, list[str]],
+                       entities: list[dict[str, Any]], constraints: dict[str, Any], notes: list[str]) -> list[dict[str, Any]]:
+        """The model's retrieval map, checked: each branch starts at a linked entity (its plan refs), its path is
+        allowed from the LINKED type, keywords were copied from the message, and a filter is kept only when the
+        message states it (a programme named in the text, a status found by the cue rules, a year written in it)."""
+        branches = (ext.get("_merged") or {}).get("retrieval") or []
+        if not branches:
+            return []
+        refs_of_index: dict[int, list[str]] = {}
+        for m in mentions:
+            if m.get("llm_index") is not None and id(m) in ref_of:
+                refs_of_index.setdefault(m["llm_index"], []).extend(ref_of[id(m)])
+        type_of_ref = {e["ref"]: e["type"] for e in entities if not e.get("ambiguous")}
+        in_text = set(self.aggregator.programme_ids(q))
+        digits = set(re.findall(r"\d+", q))
+        out = []
+        for i, b in enumerate(branches):
+            refs = [r for r in dict.fromkeys(refs_of_index.get(b["from"], [])) if r in type_of_ref]
+            if not refs:
+                notes.append(f"map_branch_{i}:entity_not_linked")
+                continue
+            target = path_target(type_of_ref[refs[0]], b["path"])
+            if target is None:
+                notes.append(f"map_branch_{i}:invalid_path")
+                continue
+            filters: dict[str, Any] = {}
+            f = b.get("filters") or {}
+            progs = [p for p in f.get("programme") or [] if p in in_text]
+            if progs:
+                filters["programme"] = progs
+            if f.get("status") and constraints.get("status") == f["status"]:
+                filters["status"] = f["status"]
+            for k in ("year_from", "year_to"):
+                if isinstance(f.get(k), int) and str(f[k]) in digits and 1900 <= f[k] <= 2100:
+                    filters[k] = f[k]
+            if len(filters) < len([k for k in f if f[k]]):
+                notes.append(f"map_branch_{i}:filter_not_in_message")
+            keywords = keywords_in(b.get("keywords") or [], q)
+            out.append({"refs": refs[:1], "path": list(b["path"]), "target": target, "filters": filters,
+                        "keywords": keywords})
+        return out
 
     # ------------------------------------------------------------------ post-call layer
     def _content_tokens(self, q: str) -> list[str]:

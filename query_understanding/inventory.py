@@ -90,19 +90,47 @@ def generate_person_aliases(name: str, known: list[str] | None = None) -> list[t
     return list(out.items())
 
 
-_PROJECT_SPLIT = re.compile(r"\s+[-–:]\s+|\s{2,}")
-_ACRONYM_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+\-.&]{1,19}$")
+_PROJECT_SPLIT = re.compile(r"\s*:\s+|\s*[-–]\s+|\s+[-–]\s*|\s{2,}")
+_ACRONYM_LIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+\-.&@']{1,19}$")
+# Programme or call words that often precede a project's own short name ("ICT FP7 GINSENG", "COST Action TD1105").
+_PROGRAMME_WORDS = {"fp6", "fp7", "ict", "ist", "h2020", "eu", "cost", "action", "fct", "eureka", "erasmus", "interreg",
+                    "horizon", "europe", "project", "projeto", "qren", "p2020", "compete", "prr", "ani", "msca"}
+_TRAILING_ACRONYM = re.compile(r"\(([A-Za-z0-9][A-Za-z0-9 +\-.&@']{1,24})\)\s*$")
+
+
+def _short_names(head: str) -> list[str]:
+    """Short names in the part before a title's separator: the part itself when it looks like a name (up to
+    three words, one capitalised or with a digit), without bracketed notes ("HeartWays (FP7)"), and without
+    leading programme words ("ICT FP7 GINSENG" -> "GINSENG")."""
+    head = re.sub(r"\([^)]*\)", " ", head).strip()
+    words = head.split()
+    if not words or len(words) > 4:
+        return []
+    out = []
+    if len(words) <= 3 and all(_ACRONYM_LIKE.match(w) for w in words) and any(
+            any(c.isupper() or c.isdigit() for c in w) for w in words):
+        out.append(head)
+    rest = list(words)
+    while rest and rest[0].lower() in _PROGRAMME_WORDS:
+        rest.pop(0)
+    if rest and rest != words and len(rest) <= 2 and all(_ACRONYM_LIKE.match(w) for w in rest):
+        out.append(" ".join(rest))
+    return out
 
 
 def generate_project_aliases(title: str) -> list[tuple[str, str]]:
     out: dict[str, str] = {normalize(title): "full"}
     parts = [p.strip() for p in _PROJECT_SPLIT.split(title, maxsplit=1) if p.strip()]
-    if len(parts) == 2:
-        head, tail = parts
-        if _ACRONYM_LIKE.match(head) and any(c.isupper() for c in head[1:] + head[:1]):
-            out.setdefault(normalize(head), "acronym")
-        if len(normalize(tail).split()) >= 2:
-            out.setdefault(normalize(tail), "long_name")
+    heads = [parts[0]] if len(parts) == 2 else ([title] if len(title.split()) <= 4 else [])
+    for short in (x for h in heads for x in _short_names(h)):
+        n = normalize(short)
+        if n != normalize(title) and n not in _PROGRAMME_WORDS and any(c.isalpha() for c in n):
+            out.setdefault(n, "acronym")
+    if len(parts) == 2 and len(normalize(parts[1]).split()) >= 2:
+        out.setdefault(normalize(parts[1]), "long_name")
+    m = _TRAILING_ACRONYM.search(title)
+    if m and any(c.isupper() for c in m.group(1)) and normalize(m.group(1)) not in _PROGRAMME_WORDS:
+        out.setdefault(normalize(m.group(1)), "acronym")
     return [(a, k) for a, k in out.items() if a]
 
 

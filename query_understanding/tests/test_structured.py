@@ -256,3 +256,74 @@ def test_an_unmatched_criterion_still_searches_the_named_entities():
     sp = compile_plan(plan("Which projects besides P10 do zzqx?", ["projects"], "list", ["project:10"]), STORE)
     assert sp.clauses[0].mode == "open"
     assert [q.where for q in sp.queries] == [{"entity_id": "project:10"}, None]
+
+
+PROGRAMMES = [{"id": "fct", "patterns": [" fct "]}, {"id": "h2020", "patterns": [" h2020 "]}]
+MAP_STORE = EntityStore(INDEX, TAXONOMY, programmes=PROGRAMMES)
+
+
+def mapped(text, entities, branches, combine="separate", operation="list", topics=("projects",)):
+    p = plan(text, topics, operation, entities)
+    p["retrieval"] = [dict({"filters": {}, "keywords": []}, **b) for b in branches]
+    p["combine"] = combine
+    return p
+
+
+def test_programme_and_status_filters_on_projects():
+    assert MAP_STORE.filter_programme(["project:10", "project:11"], ["fct"]) == ["project:10"]
+    assert MAP_STORE.filter_status(["project:10", "project:11"], "ongoing", "2026-11-30") == ["project:11"]
+    assert MAP_STORE.filter_status(["project:10", "project:11"], "finished", "2026-11-30") == ["project:10"]
+
+
+def test_map_branch_follows_its_path_and_filter_and_ranks_with_its_keywords():
+    p = mapped("Which FCT projects of Bruno Costa?", ["person:2"],
+               [{"refs": ["e1"], "path": ["projects"], "target": "project", "filters": {"programme": ["fct"]},
+                 "keywords": ["networks"]}])
+    sp = compile_plan(p, MAP_STORE)
+    c = sp.clauses[0]
+    assert c.ids == ["project:10"] and "map" in c.notes and "programme fct" in c.facts
+    assert sp.queries[0].text.startswith("networks. ") and sp.queries[0].where == {"entity_id": ["project:10"]}
+
+
+def test_a_filter_that_empties_the_set_is_relaxed():
+    p = mapped("Which H2020 projects of Bruno Costa?", ["person:2"],
+               [{"refs": ["e1"], "path": ["projects"], "target": "project", "filters": {"programme": ["h2020"]}}])
+    c = compile_plan(p, MAP_STORE).clauses[0]
+    assert c.ids == ["project:10", "project:11"] and "programme_filter_relaxed" in c.notes
+
+
+def test_map_two_steps_and_intersection():
+    two = mapped("In which groups are the members of P10?", ["project:10"],
+                 [{"refs": ["e1"], "path": ["people", "groups"], "target": "group"}], topics=("groups",))
+    assert compile_plan(two, MAP_STORE).clauses[0].ids == ["group:ac", "group:is"]
+    both = mapped("Projects Ana Silva and Bruno Costa have in common", ["person:1", "person:2"],
+                  [{"refs": ["e1"], "path": ["projects"], "target": "project"},
+                   {"refs": ["e2"], "path": ["projects"], "target": "project"}], combine="intersect")
+    sp = compile_plan(both, MAP_STORE)
+    assert len(sp.clauses) == 1 and sp.clauses[0].ids == ["project:10"] and "in common" in sp.clauses[0].facts
+
+
+def test_a_clause_about_entities_outside_the_map_is_still_compiled():
+    p = mapped("Projects of Bruno Costa and what does the IS group study?", ["person:2", "group:is"],
+               [{"refs": ["e1"], "path": ["projects"], "target": "project"}])
+    sp = compile_plan(p, MAP_STORE)
+    assert sp.clauses[0].notes[0] == "map" and len(sp.clauses) == 2
+
+
+def test_an_empty_intersection_shows_each_branch_and_says_nothing_is_shared():
+    p = mapped("Compare the projects of Ana Silva and Carla Dias", ["person:1", "person:3"],
+               [{"refs": ["e1"], "path": ["projects"], "target": "project"},
+                {"refs": ["e2"], "path": ["coauthors"], "target": "person"}], combine="intersect")
+    p["retrieval"][1] = {"refs": ["e2"], "path": ["projects"], "target": "project", "filters": {}, "keywords": []}
+    sp = compile_plan(p, MAP_STORE)
+    sets = [c for c in sp.clauses if "map" in c.notes]
+    assert [c.ids for c in sets] == [["project:10"], []]
+    assert all("map_intersect_empty" in c.notes for c in sets) and "none of them shared" in sets[0].facts
+
+
+def test_a_derived_set_the_map_does_not_reach_is_kept():
+    # the question asks for researchers; the map only follows the group's projects
+    p = mapped("Which researcher of the AC group works on project P11?", ["group:ac"],
+               [{"refs": ["e1"], "path": ["projects"], "target": "project"}], topics=("people",))
+    targets = [c.target for c in compile_plan(p, MAP_STORE).clauses]
+    assert targets == ["project", "person"]

@@ -8,6 +8,7 @@ exact and deterministic; text retrieval only supplies evidence for entities foun
     follow(ids, relation)        one hop over a typed relation (see RELATIONS)
     filter_years(ids, lo, hi)    projects active / publications published in a year range
     rank(ids, text)              the same ids, most relevant to a text first (funder, dates, topics...)
+    filter_programme / filter_status   projects funded by a programme / ongoing or finished on a date
     rows(ids, budget)            one compact line per entity, cut to a token budget
 """
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from .text import normalize
 
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
@@ -55,8 +58,12 @@ def estimate_tokens(text: str) -> int:
 
 
 class EntityStore:
-    def __init__(self, index: dict[str, Any], taxonomy: dict[str, Any]) -> None:
+    def __init__(self, index: dict[str, Any], taxonomy: dict[str, Any],
+                 programmes: list[dict[str, Any]] | None = None) -> None:
         self.index = index
+        # funding programmes (id + regexes on normalised, space-padded text), matched against a project's funder
+        self._programmes = [(p["id"], [re.compile(x) for x in p.get("patterns", [])]) for p in programmes or []]
+        self._programmes_of: dict[str, set[str]] = {}
         self.areas: dict[str, dict[str, Any]] = taxonomy.get("areas", {})
         self._children: dict[str, set[str]] = {}
         for key, spec in self.areas.items():
@@ -198,6 +205,34 @@ class EntityStore:
                 if start is not None and start <= hi and (end is None or end >= lo):
                     out.append(i)
             else:
+                out.append(i)
+        return out
+
+    def programmes_of(self, entity_id: str) -> set[str]:
+        """Funding programmes a project's funder matches (empty for other entities or an unknown funder)."""
+        if entity_id not in self._programmes_of:
+            funder = (self.get(entity_id) or {}).get("funder") if type_of(entity_id) == "project" else None
+            padded = f" {normalize(funder)} " if funder else ""
+            self._programmes_of[entity_id] = {pid for pid, pats in self._programmes
+                                              if padded and any(p.search(padded) for p in pats)}
+        return self._programmes_of[entity_id]
+
+    def filter_programme(self, ids: list[str], programmes: list[str]) -> list[str]:
+        """Projects funded by any of the programmes; other entity types are kept."""
+        wanted = set(programmes)
+        return [i for i in ids if type_of(i) != "project" or self.programmes_of(i) & wanted]
+
+    def filter_status(self, ids: list[str], status: str, today: str) -> list[str]:
+        """Projects ongoing (started, not ended) or finished (ended) on `today` (YYYY-MM-DD); others are kept."""
+        out = []
+        for i in ids:
+            e = self.get(i) or {}
+            if type_of(i) != "project":
+                out.append(i)
+                continue
+            start, end = (e.get("start") or "")[:10], (e.get("end") or "")[:10]
+            ongoing = (not start or start <= today) and (not end or end >= today)
+            if (status == "ongoing" and ongoing) or (status == "finished" and end and end < today):
                 out.append(i)
         return out
 

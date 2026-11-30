@@ -19,7 +19,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from .contract import from_merged, merged_prompt, merged_schema, to_merged, validate_merged
+from .contract import check_map, from_merged, merged_prompt, merged_schema, to_merged, validate_merged
 from .plan import json_depth
 
 MAX_RAW_BYTES = 8192
@@ -153,7 +153,8 @@ def build_messages(cfg: dict[str, Any], query: str) -> list[dict[str, str]]:
     msgs = [{"role": "system", "content": system_prompt(cfg)}]
     for shot in cfg["_fewshot"][: int(ex["max_fewshot"])]:
         msgs.append({"role": "user", "content": _user_turn(shot["query"])})
-        out = to_merged(shot["output"], cfg) if merged(cfg) else shot["output"]
+        out = (to_merged(shot["output"], cfg, shot.get("retrieval"), shot.get("combine", "separate"))
+               if merged(cfg) else shot["output"])
         msgs.append({"role": "assistant", "content": json.dumps(out, ensure_ascii=False, separators=(",", ":"))})
     msgs.append({"role": "user", "content": _user_turn(query[: int(ex["llm"]["max_query_chars"])])})
     return msgs
@@ -225,7 +226,11 @@ def check_fewshot(cfg: dict[str, Any], examples: list[dict[str, Any]]) -> list[d
         try:
             validate_extraction(copy.deepcopy(ex["output"]), cfg, internal=True)
             if merged(cfg):
-                validate_extraction(to_merged(ex["output"], cfg), cfg)
+                shot = to_merged(ex["output"], cfg, ex.get("retrieval"), ex.get("combine", "separate"))
+                validate_extraction(copy.deepcopy(shot), cfg)
+                kept, notes = check_map(shot, ex["query"])
+                if notes or len(kept) != len(shot["retrieval"]):
+                    raise ExtractionError(f"retrieval map: {notes}")
         except ExtractionError as exc:
             raise ConfigError(f"fewshot.yaml: example {i} ({ex['query'][:40]!r}): {exc}") from None
         out.append(ex)

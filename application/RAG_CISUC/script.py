@@ -13,7 +13,7 @@ from typing import Any, AsyncGenerator
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import retrieval
-from retrieval import corpus_snapshot, entity_index, get_relevant_chunks, validate_where
+from retrieval import entity_index, get_relevant_chunks, validate_where
 
 # True only after the cross-encoder and the retrievers were exercised successfully.
 # Served by /health, which the container healthcheck (and so the Orchestrator start) waits on.
@@ -110,12 +110,6 @@ def query_docs(request: QueryRequest) -> dict[str, Any]:
         # Never answer 200 with an empty list on failure: callers would treat it as "no context".
         print(f"[ERRO] Erro ao processar a consulta: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/corpus", summary="Every indexed chunk (internal: input of the orchestrator's entity index).")
-def corpus() -> dict[str, Any]:
-    if not ready:
-        raise HTTPException(status_code=503, detail="RAG not ready")
-    return {"chunks": corpus_snapshot()}
 
 @app.get("/entities", summary="Structured entity index (internal: people, projects, groups, relations).")
 def entities() -> dict[str, Any]:

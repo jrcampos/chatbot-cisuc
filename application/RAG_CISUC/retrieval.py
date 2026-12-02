@@ -299,15 +299,6 @@ def _bm25_for(where: dict[str, list[str]]) -> BM25Retriever | None:
     return retriever
 
 
-def corpus_snapshot() -> list[dict[str, Any]]:
-    """Every indexed chunk (id, text, metadata): input of the orchestrator's entity index."""
-    if vector_store is None:
-        return []
-    snap = vector_store.get(include=["documents", "metadatas"])
-    return [{"id": i, "text": t, "metadata": m or {}}
-            for i, t, m in zip(snap.get("ids", []), snap.get("documents", []), snap.get("metadatas", []))]
-
-
 def entity_index() -> dict[str, Any] | None:
     """The structured entity index stored by the embeddings stage in '<collection>_entities'."""
     if chroma_client is None:

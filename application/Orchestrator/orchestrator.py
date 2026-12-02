@@ -72,7 +72,7 @@ else:
 print(f"       -> Extrator (Rápido): {SLM_MODEL}")
 print(f"       -> Gerador (Pesado): {LLM_MODEL}")
 
-# Query understanding (QU_MODE=off|shadow|on; see qu_integration.py)
+# Query understanding (QU_MODE=off|on; see qu_integration.py)
 QU_SETTINGS: QUSettings = QUSettings.from_env()
 # Context size of the query-understanding call, reused by the keyword extraction of that path.
 QU_PLANNER_NUM_CTX: int = int(load_config()["extraction"]["llm"]["num_ctx"])
@@ -432,8 +432,6 @@ def preparar(pergunta: str) -> Preparacao:
         preparacao = preparar_qu(pergunta)
         if preparacao is not None:
             return preparacao
-    if qu is not None and QU_SETTINGS.mode == "shadow":
-        qu.shadow(pergunta, CALLS_ENABLED)
     fontes, alvos, documentos, concursos = recuperar_contexto(pergunta)
     return Preparacao(contexto=build_context(documentos, concursos, fontes), alvos=alvos,
                       documentos=documentos, concursos=concursos)

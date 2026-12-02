@@ -18,12 +18,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Query-understanding package (repo-root query_understanding/, the named build context "qu" in
-# docker-compose). Runtime code and config only; the entity linker and the entity index are
-# loaded at start-up from the RAG service.
-COPY --from=qu *.py /app/query_understanding/
-COPY --from=qu config/ /app/query_understanding/config/
-
 EXPOSE 8002
 
 CMD ["uvicorn", "orchestrator:app", "--host", "0.0.0.0", "--port", "8002"]

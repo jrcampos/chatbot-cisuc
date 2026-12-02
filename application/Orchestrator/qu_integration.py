@@ -2,17 +2,15 @@
 Query understanding in the Orchestrator.
 
 QU_MODE
-  off     keyword extraction + source tag (recuperar_contexto in orchestrator.py).
-  shadow  the off path answers; the plan is computed in a background thread and logged.
-  on      the plan drives the answer: refusals and clarification questions without retrieval,
-          structured operations over the entity index (sets, relations, counts), entity-filtered
+  off     the Base path: keyword extraction + source tag (recuperar_contexto in orchestrator.py).
+  on      the plan drives the answer: fixed answers and clarification questions without retrieval,
+          sets and relations from the entity index, topic matching inside a set, entity-filtered
           retrieval for evidence, the funding calls searched with the research profile of the
           named group/person, and a per-intent generation temperature.
 
-The entity linker is built from the RAG corpus (GET /corpus) and the entity index from
-GET /entities, both in a background thread at start-up; until they are ready the off path
-answers. With LLM_PROVIDER=openai the deterministic rules planner is used (no billed call).
-No user text is logged unless QU_LOG_QUERY_TEXT=true.
+The entity index (GET /entities on the RAG) is loaded in a background thread at start-up, and the
+linker is built from it; until then, and whenever the planner returns no plan (the model is slow,
+down, or not Ollama), the Base path answers. No user text is logged unless QU_LOG_QUERY_TEXT=true.
 """
 from __future__ import annotations
 
@@ -22,23 +20,22 @@ import os
 import secrets
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 import requests
 import yaml
 
-from query_understanding.config import load_config
-from query_understanding.entity_store import CONFIG_DIR, EntityStore
+from query_understanding.config import CONFIG_DIR, load_config
+from query_understanding.entity_store import EntityStore
 from query_understanding.extractor import OllamaExtractor
-from query_understanding.gazetteer import build_from_chunks
+from query_understanding.inventory import inventory_from_index
 from query_understanding.linker import EntityLinker
-from query_understanding.single_call import SingleCallPlanner
+from query_understanding.planner import Planner
 from query_understanding.structured import Budget, StructuredPlan, compile_plan
 from query_understanding.text import normalize
 
-QU_MODES = ("off", "shadow", "on")
+QU_MODES = ("off", "on")
 
 
 @dataclass(frozen=True)
@@ -80,36 +77,30 @@ class QueryUnderstanding:
         self.s = settings
         self.cfg = load_config()
         self._ollama_url = ollama_url
-        self.planner: SingleCallPlanner | None = None
+        self.planner: Planner | None = None
         self.store: EntityStore | None = None
         self.error: str | None = None
         self._salt = secrets.token_hex(8)
-        self._shadow_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="qu-shadow")
 
     # ------------------------------------------------------------------ start-up
-    def _get(self, path: str, key: str) -> Any:
-        r = requests.get(f"{self.s.rag_base_url}{path}", timeout=120)
-        r.raise_for_status()
-        return r.json()[key]
-
     def build(self) -> None:
-        chunks = self._get("/corpus", "chunks")
-        if not chunks:
-            raise RuntimeError("empty corpus from RAG")
-        index = self._get("/entities", "index")
-        inv = build_from_chunks(chunks, self.cfg)
+        r = requests.get(f"{self.s.rag_base_url}/entities", timeout=120)
+        r.raise_for_status()
+        index = r.json()["index"]
+        if not index.get("people"):
+            raise RuntimeError("empty entity index from RAG")
         el = self.cfg["entity_linking"]
-        linker = EntityLinker(inv, accept_score=el["accept_score"], fuzzy_cutoff=el["fuzzy_cutoff"],
+        linker = EntityLinker(inventory_from_index(index, self.cfg), self.cfg["entity_types"],
+                              accept_score=el["accept_score"], fuzzy_cutoff=el["fuzzy_cutoff"],
                               ambiguity_margin=el["ambiguity_margin"], min_margin=el["min_margin"],
-                              policy=el["policy"], registry=self.cfg["entity_types"])
+                              policy=el["policy"])
         extractor = None
         if self.s.provider == "ollama" and self.s.model:
             extractor = OllamaExtractor(self.cfg, self.s.model, url=self._ollama_url, timeout_s=self.s.timeout_s)
-        version = inv.get("manifest", {}).get("source", {}).get("corpus_sha256", "")[:12]
         with (CONFIG_DIR / "taxonomy.yaml").open(encoding="utf-8") as fh:
             taxonomy = yaml.safe_load(fh)
-        self.store = EntityStore(index, taxonomy, programmes=self.cfg.get("_lists", {}).get("programme", []))
-        self.planner = SingleCallPlanner(self.cfg, linker, inv, extractor, inventory_version=version)
+        self.store = EntityStore(index, taxonomy, programmes=self.cfg["programmes"])
+        self.planner = Planner(self.cfg, linker, extractor)
         print(f"[QU] pronto: modo={self.s.mode} modelo={self.s.model or '-'} "
               f"entidades={index.get('counts')}", flush=True)
 
@@ -120,7 +111,7 @@ class QueryUnderstanding:
                     self.build()
                     self.error = None
                     return
-                except Exception as exc:  # noqa: BLE001 - keep retrying; the off path serves meanwhile
+                except Exception as exc:  # noqa: BLE001 - keep retrying; the Base path answers meanwhile
                     self.error = type(exc).__name__
                     print(f"[QU] a aguardar o RAG (tentativa {attempt}/{retries}): {type(exc).__name__}", flush=True)
                     time.sleep(delay_s)
@@ -176,17 +167,6 @@ class QueryUnderstanding:
                        + ", ".join(plan["unapplied_constraints"]))
         return ("Notes for the answer:\n- " + "\n- ".join(out)) if out else ""
 
-    def shadow(self, query: str, calls_enabled: bool) -> None:
-        if self.ready:
-            self._shadow_pool.submit(self._shadow_job, query, calls_enabled)
-
-    def _shadow_job(self, query: str, calls_enabled: bool) -> None:
-        t0 = time.perf_counter()
-        plan = self.plan(query)
-        if plan is not None:
-            sp = self.compile(plan, calls_enabled) if self.direct_answer(plan) is None else None
-            self.log(plan, query, "shadow", (time.perf_counter() - t0) * 1000, sp)
-
     # ------------------------------------------------------------------ logging
     def log_record(self, plan: dict[str, Any], query: str, mode: str, plan_ms: float,
                    sp: StructuredPlan | None = None) -> dict[str, Any]:
@@ -199,7 +179,7 @@ class QueryUnderstanding:
             "clauses": [{"mode": c.mode, "target": c.target, "n": len(c.ids), "exact": c.exact}
                         for c in (sp.clauses if sp else [])],
             "calls_profile": bool(sp and sp.calls_query),
-            "extractor": plan.get("extractor", {}), "fallback": plan.get("fallback", False),
+            "extractor": plan.get("extractor", {}),
             "plan_ms": round(plan_ms, 1),
         }
         if self.s.log_query_text:

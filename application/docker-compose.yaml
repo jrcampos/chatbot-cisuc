@@ -151,8 +151,6 @@ services:
     image: ${ORCHESTRATOR_IMAGE:?ORCHESTRATOR_IMAGE must be defined}
     build:
       context: ./Orchestrator
-      additional_contexts:
-        qu: ../query_understanding
     environment:
       RAG_API_URL: http://rag_cisuc:8001/query
       RAG_TOP_K: ${RAG_TOP_K:?RAG_TOP_K must be defined}

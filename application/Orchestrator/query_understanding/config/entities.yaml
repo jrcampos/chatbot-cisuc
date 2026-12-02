@@ -1,0 +1,88 @@
+# The entities the linker resolves, the populations and attributes of a set the model may describe,
+# the constraint fields asked from the model, and the funding programmes.
+
+# collection: the entity index collection; aliases: how names are expanded (person | titled | acronym_name);
+# implied_topic: the topic of a message that only names the entity; low_info_person: a lone first name or
+# initial of this type is ambiguous and asks for clarification.
+entity_types:
+  person: {collection: people, aliases: person, implied_topic: people, low_info_person: true}
+  project: {collection: projects, aliases: titled, implied_topic: projects}
+  group:
+    collection: groups
+    aliases: acronym_name
+    implied_topic: groups
+    # extra aliases per group acronym: Portuguese and former names
+    extra_aliases:
+      ac: [computacao adaptativa]
+      bai: [sistemas evolucionarios e complexos, ecos]
+      cms: [sistemas cognitivos e de media, sistemas cognitivos e media]
+      is: [sistemas de informacao]
+      ncs: [laboratorio de comunicacoes e telematica, comunicacoes e telematica, lct]
+      sse: [engenharia de software e sistemas, engenharia de sistemas e software]
+
+# A set described by criteria ("researchers who work on X"): its population and the attribute filtered on.
+populations:
+  people: {topic: people, label: {pt: investigadores, en: researchers}}
+  projects: {topic: projects, label: {pt: projetos, en: projects}}
+  groups: {topic: groups, label: {pt: grupos de investigação, en: research groups}}
+  publications: {topic: publications, label: {pt: publicações, en: publications}}
+  news: {topic: news, label: {pt: notícias, en: news items}}
+attributes:
+  none: "the whole population"
+  group: "research group"
+  programme: "funding programme"
+  research_area: "research topic or field (e.g. AI, security)"
+  year: "a year or period"
+  status: "ongoing / finished / open"
+  role: "a role (PhD student, coordinator, director)"
+  person: "a specific person (e.g. projects OF someone)"
+  other: "any other criterion"
+
+# Constraints the model may return and the deterministic parser extracts: built-in parsers (years,
+# limit), enums decided only by these cues (first matching value wins), and the programmes below.
+constraint_fields:
+  year_from:      {kind: builtin, parser: years, json_type: integer}
+  year_to:        {kind: builtin, parser: years, json_type: integer}
+  programme:      {kind: list_from_file, json_type: list}
+  limit:          {kind: builtin, parser: limit, json_type: integer}
+  status:
+    kind: enum
+    json_type: string
+    # first matching value wins (order matters); regexes on accent-free lower-case text
+    values:
+      upcoming: ['\b(upcoming|forthcoming|future|futur[oa]s?|proxim[oa]s (calls|concursos|avisos|eventos|events)|que vao abrir|about to open)\b']
+      open: ['\b(open|abert[oa]s?|em aberto|accepting|a aceitar|disponiveis para candidatura)\b']
+      closed: ['\b(closed|fechad[oa]s?|encerrad[oa]s?|expired|expirad[oa]s?)\b']
+      ongoing: ['\b(ongoing|on going|active|running|a decorrer|em curso|ativ[oa]s|em andamento|atuais|currently running|current projects|projetos atuais)\b']
+      finished: ['\b(finished|completed|concluid[oa]s|terminad[oa]s|past projects|projetos antigos|old projects|ended|que ja terminaram)\b']
+  sort:
+    kind: enum
+    json_type: string
+    values:
+      recent: ['\b(latest|most recent|newest|mais recentes?|ultim[oa]s|recent|recentes?|recently|recentemente)\b']
+      oldest: ['\b(oldest|mais antig[oa]s|earliest|first ever|primeir[oa]s? (projetos|projects))\b']
+
+# Canonical funding programmes: regexes on the accent-free lower-case text padded with spaces.
+programmes:
+  - {id: horizon_europe, name: Horizon Europe, patterns: [' horizon europe ', ' horizonte europa ', ' horizon eu ', ' he cluster', ' heu ']}
+  - {id: h2020, name: Horizon 2020, patterns: [' h2020 ', ' horizon 2020 ', ' horizonte 2020 ', ' h 2020 ']}
+  - {id: fp7, name: FP7, patterns: [' fp7 ', ' 7th framework', ' seventh framework', ' fp 7 ']}
+  - {id: fp6, name: FP6, patterns: [' fp6 ', ' 6th fp ', ' sixth framework', ' fp 6 ']}
+  - {id: erc, name: ERC, patterns: [' erc ', ' european research council ']}
+  - {id: msca, name: Marie Sklodowska-Curie Actions, patterns: [' msca ', ' marie curie ', ' marie sklodowska']}
+  - {id: eic, name: EIC, patterns: [' eic ', ' european innovation council ']}
+  - {id: digital_europe, name: Digital Europe, patterns: [' digital europe ', ' europa digital ']}
+  - {id: chips_ju, name: Chips JU, patterns: [' chips ju ', ' chips joint undertaking ', ' kdt ']}
+  - {id: edf, name: European Defence Fund, patterns: [' edf ', ' european defence fund ', ' european defense fund ', ' fundo europeu de defesa ']}
+  - {id: cost, name: COST Actions, patterns: [' cost action', ' cost programme ', ' cost ca\d+', ' acao cost ', ' acoes cost ', '^ cost ']}
+  - {id: erasmus, name: Erasmus+, patterns: [' erasmus ']}
+  - {id: interreg, name: Interreg, patterns: [' interreg ', ' sudoe ', ' poctep ']}
+  - {id: fct, name: FCT, patterns: [' fct ', ' fundacao para a ciencia ', ' fundacao para ciencia ', ' fundacao da ciencia e tecnologia ', ' foundation for science and technology ', ' portuguese science foundation ']}
+  - {id: ani, name: ANI, patterns: [' ani ', ' agencia nacional de inovacao ', ' adi ', ' agencia de inovacao ']}
+  - {id: pt2030, name: Portugal 2030, patterns: [' pt2030 ', ' p2030 ', ' portugal 2030 ', ' pt 2030 ']}
+  - {id: p2020, name: Portugal 2020, patterns: [' p2020 ', ' portugal 2020 ', ' pt2020 ', ' pt 2020 ']}
+  - {id: compete, name: COMPETE, patterns: [' compete ', ' compete2020 ', ' compete2030 ', ' compete 2020 ', ' compete 2030 ']}
+  - {id: centro2030, name: Centro 2030 / Centro 2020, patterns: [' centro 2030 ', ' centro2030 ', ' centro 2020 ', ' centro2020 ', ' mais centro ']}
+  - {id: qren, name: QREN, patterns: [' qren ']}
+  - {id: prr, name: PRR (Recovery and Resilience Plan), patterns: [' prr ', ' plano de recuperacao ', ' recovery and resilience ']}
+  - {id: eu_other, name: European Commission (unspecified), patterns: [' european commission ', ' european comission ', ' comissao europeia ', ' european union ', ' uniao europeia ', '^ ec ', ' eu funded ', ' eu projects? ', ' european projects? ', ' projetos europeus ', ' projeto europeu ', ' financiamento europeu ', ' european funding ']}

@@ -320,3 +320,12 @@ def test_the_retrieval_map_is_linked_and_checked_by_code():
     assert p["combine"] == "separate"
     assert p["map_notes"] == ["map_branch_0:filter_not_in_message", "map_branch_1:invalid_path",
                               "map_branch_2:entity_not_linked"]
+
+
+def test_long_messages_and_short_follow_ups_fall_on_either_side_of_the_search_threshold():
+    from query_understanding.single_call import SingleCallPlanner
+    planner = SingleCallPlanner.__new__(SingleCallPlanner)
+    long_q = ("Which of the researchers mentioned has an earlier project of their own funded by a European "
+              "program in the area of virtual educational technology?")
+    assert len(planner._content_tokens(long_q)) >= 7
+    assert len(planner._content_tokens("E os projetos dele?")) < 7

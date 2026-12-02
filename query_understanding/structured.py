@@ -21,6 +21,7 @@ and names a CISUC group or person, the calls are searched with that entity's res
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 import unicodedata
 from collections.abc import Callable
@@ -54,10 +55,33 @@ STOP = {"which", "what", "who", "whom", "with", "that", "this", "there", "their"
         "quais", "qual", "quem", "como", "trabalha", "trabalham", "sobre", "temos", "existem", "investigadores",
         "projetos", "projectos", "grupo", "grupos", "group", "groups", "area", "areas", "field", "topic", "topics",
         "list", "lista", "many", "quantos", "quantas", "todos", "todas", "all", "the", "and", "for", "are", "sao",
-        "dos", "das", "nos", "nas", "uma", "um", "do", "da", "de", "em", "no", "na", "os", "as", "on", "in", "of", "at"}
+        "dos", "das", "nos", "nas", "uma", "um", "do", "da", "de", "em", "no", "na", "os", "as", "on", "in", "of", "at",
+        "researcher", "project", "person", "investigador", "investigadora", "projeto", "projecto", "pessoas"}
+SHORT_STOP = {"has", "had", "did", "was", "who", "how", "why", "any", "can", "its", "per", "not", "but", "our", "you",
+              "his", "her", "use", "com", "por", "que", "foi", "tem", "ser", "sua", "seu", "sem", "mais", "pela", "pelo"}
 PARTNER_WORDS = {"collaborated", "collaborates", "collaborators", "collaborator", "colaborou", "colaboradores",
                  "colabora", "trabalhou", "worked", "partners", "parceiros"}
 SET_OPERATIONS = {"list", "count"}
+
+
+TOPIC_MARKERS = re.compile(r"\b(?:about|on the topic of|related to|in the (?:area|field) of|focus(?:ed|ing)? on|"
+                           r"sobre|relacionad[oa]s? com|na area de|focad[oa]s? em)\b\s+(.*)$")
+
+
+def _topic_terms(text: str, anchors: list[str], store: EntityStore, after_marker: bool = False) -> list[str]:
+    """The topic words of a question: its content words without the names of the entities it starts from
+    (a name is a relation, not a topic). With after_marker, only the words after 'about', 'related to'...,
+    so that a pure relation question ('Which FCT projects has X led?') has no topic."""
+    s = unicodedata.normalize("NFKD", text or "")
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    if after_marker:
+        m = TOPIC_MARKERS.search(s)
+        if not m:
+            return []
+        s = m.group(1)
+    names = {w for a in anchors for w in _words(store.name(a))}
+    return [w for w in re.findall(r"\w+", s)
+            if len(w) > 2 and not w.isdigit() and w not in STOP and w not in SHORT_STOP and w not in names]
 
 
 def _words_ordered(text: str) -> list[str]:
@@ -90,6 +114,16 @@ class Budget:
     anchor_chunks: int = 3
     max_anchor_queries: int = 4
     max_set_filter: int = 400       # ids in one filtered search over a set (the RAG accepts up to 400)
+    # Matching a set's members against a topic (the reranker's score of each member's best chunk):
+    # match if score >= max(match_floor, best - match_margin), possible if >= max(possible_floor,
+    # best - possible_margin), no match below. Relative to the best because scores are not calibrated
+    # across queries; the floors stop the best of a bad lot from counting as a match.
+    match_k: int = 40               # chunks a match search returns (its reranked pool is 3x)
+    match_floor: float = 1.0
+    match_margin: float = 3.0
+    possible_floor: float = -3.0
+    possible_margin: float = 6.0
+    max_possible_rows: int = 5
 
 
 @dataclass
@@ -100,6 +134,8 @@ class SubQuery:
     source: str = "cisuc"
     diversify: str | None = None
     clause: int | None = None       # index of the clause whose set this search ranks (None: not a set search)
+    pool: int | None = None         # chunks to request when more are needed than kept (a match search)
+    match: bool = False             # a match search: its scores band the clause's set (ClauseResult.match)
 
 
 @dataclass
@@ -112,6 +148,34 @@ class ClauseResult:
     exact: bool = True
     notes: list[str] = field(default_factory=list)
     render: Callable[[list[str]], str] | None = field(default=None, repr=False)
+    bonus: set[str] = field(default_factory=set)        # members a label already marks as matching
+    candidates: list[str] = field(default_factory=list)  # what a match search scores (ids: the list before it)
+    render_bands: Callable[[list[str], list[str], int], str] | None = field(default=None, repr=False)
+    budget: Budget | None = field(default=None, repr=False)
+
+    def match(self, scores: dict[str, float]) -> None:
+        """Band the set by each member's best reranker score for the match terms: match / possible / no
+        match (see Budget). A labelled member counts as a match from the possible band. With no score at
+        all (the search failed) the set stays as it was built."""
+        if self.render_bands is None or self.budget is None:
+            return
+        members = set(self.candidates or self.ids)
+        scored = {i: s for i, s in scores.items() if i in members}
+        if not scored:
+            return
+        b = self.budget
+        best = max(scored.values())
+        hi = max(b.match_floor, best - b.match_margin)
+        lo = max(b.possible_floor, best - b.possible_margin)
+        order = sorted(scored, key=lambda i: -scored[i])
+        matched = [i for i in order if scored[i] >= hi or (i in self.bonus and scored[i] >= lo)]
+        chosen = set(matched)
+        possible = [i for i in order if i not in chosen and scored[i] >= lo]
+        possible += [i for i in (self.candidates or self.ids) if i in self.bonus and i not in scored]
+        rest = len(members) - len(matched) - len(possible)
+        self.facts = self.render_bands(matched, possible, rest)
+        self.ids = matched + possible
+        self.notes.append(f"match:{len(matched)}/{len(possible)}/{rest}")
 
     def prefer(self, first: list[str]) -> None:
         """Re-render a set with these ids first (in this order), the rest after in their current order:
@@ -252,27 +316,27 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
             notes.append("breakdown:" + ", ".join(f"{k} {v}" for k, v in counts.items()))
             notes.append("areas_automatic")
             exact = False
-        if areas and target in ("person", "project"):
-            by_area = set().union(*(store.members(a, target) for a in areas))
-            ids = sorted(by_area if ids is None else set(ids) & by_area)
-            desc.append("research area " + " / ".join(store.areas[a]["name"] for a in areas))
-            notes.append("areas_automatic")
-            exact = False
-            unlabelled = store.unlabelled(target)
-            if unlabelled:
-                notes.append(f"unlabelled:{unlabelled}")
-        if ids is None and target in ("person", "project"):
-            terms = [w for w in _words_ordered(criterion or text) if len(w) > 3 and w not in STOP]
-            if terms:
-                matched = store.match_terms(terms, target)
-                if not matched:
-                    return ClauseResult(mode="open", target=target,
-                                        queries=[*_anchor_queries(text, anchors, budget), SubQuery(text, None, budget.top_k)],
-                                        exact=False, notes=["criterion_unmatched"])
-                ids = matched
-                desc.append("matching '" + " ".join(terms) + "' in interests, topics or keywords")
-                exact = False
+        match_terms: str | None = None
+        bonus: set[str] = set()
+        stated = _topic_terms(text, anchors, store, after_marker=True) if ids is not None else []
+        if target in ("person", "project") and (areas or criterion or ids is None or stated):
+            # A topic is decided by text similarity over the candidates (the relation's set, else every
+            # person/project): the area labels and the keyword matches in the index fields only count as a
+            # bonus, so an unlabelled or differently worded member can still match.
+            terms = stated or _topic_terms(criterion or text, anchors, store)
+            if areas:
+                bonus |= set().union(*(store.members(a, target) for a in areas))
+                notes.append("areas_automatic")
+            elif terms:
+                bonus |= set(store.match_terms(terms, target))
                 notes.append("keyword_match")
+            if areas or criterion or terms:
+                match_terms = criterion or " ".join(terms) or " / ".join(store.areas[a]["name"] for a in areas)
+                if ids is None:
+                    ids = store.all_of(target)
+                    desc.append("all")
+                desc.append(f"about '{match_terms}'")
+                exact = False
         if ids is None:
             ids = store.all_of(target)
             desc.append("all")
@@ -282,7 +346,13 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
         if target == "project":
             c = plan.get("constraints") or {}
             ids = _hard_filters(ids, {"programme": c.get("programme"), "status": c.get("status")}, store, desc, notes)
-        return _render_set(text, target, ids, desc, exact, notes, store, budget, anchors)
+        candidates = None
+        if match_terms:
+            # Until the match search answers (or if it fails), the set shows only the labelled members.
+            candidates = ids
+            ids = [i for i in candidates if i in bonus]
+        return _render_set(text, target, ids, desc, exact, notes, store, budget, anchors,
+                           match_terms=match_terms, bonus=bonus, candidates=candidates)
 
     if anchors:
         return _render_entities(text, anchors, target, store, budget)
@@ -290,7 +360,8 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
 
 
 def _render_set(text: str, target: str, ids: list[str], desc: list[str], exact: bool, notes: list[str],
-                store: EntityStore, budget: Budget, anchors: list[str]) -> ClauseResult:
+                store: EntityStore, budget: Budget, anchors: list[str], match_terms: str | None = None,
+                bonus: set[str] | None = None, candidates: list[str] | None = None) -> ClauseResult:
     # Before retrieval, order the set by the question's words found in the index fields (funder, dates,
     # topics); the set search below then re-orders it by the members' own chunks (ClauseResult.prefer).
     # A breakdown order (most researchers first) is the answer itself and is kept.
@@ -325,8 +396,37 @@ def _render_set(text: str, target: str, ids: list[str], desc: list[str], exact: 
             parts.append("The structured index has no matching entries.")
         return "\n".join(parts)
 
+    def render_bands(matched: list[str], possible: list[str], rest: int) -> str:
+        total = len(matched) + len(possible) + rest
+        parts = [(f"Result from the CISUC structured index and text similarity: of {total} {LABEL[target]} "
+                  f"({'; '.join(desc)}), {len(matched)} match '{match_terms}'.")]
+        if matched:
+            breakdown = store.group_breakdown(matched) if target in ("person", "project") else {}
+            if breakdown:
+                parts.append("By research group: " + ", ".join(f"{k} {v}" for k, v in breakdown.items()) + ".")
+            lines, left_out = store.rows(matched, budget.max_rows, budget.max_fact_tokens)
+            parts.append("\n".join(f"- {line}" for line in lines))
+            if left_out:
+                parts.append(f"... and {left_out} more matching, not listed here.")
+        else:
+            parts.append(f"None of them clearly matches '{match_terms}'.")
+        if possible:
+            lines, _ = store.rows(possible, budget.max_possible_rows, budget.max_fact_tokens // 3)
+            parts.append(f"Possibly related (weaker match; check the evidence before stating it), {len(possible)}:\n"
+                         + "\n".join(f"- {line}" for line in lines))
+        if rest:
+            parts.append(f"The other {rest} do not match.")
+        parts.append("Matching is by text similarity of their descriptions: it can miss or include borderline items.")
+        return "\n".join(parts)
+
     queries = []
-    if ids and target in ("person", "project", "group"):
+    if (candidates or ids) and match_terms and target in ("person", "project"):
+        # Match: the full retrieval over the members' chunks with the match terms only; each member's best
+        # reranker score bands the set (ClauseResult.match), its best chunks are the evidence.
+        pool = candidates or ids
+        queries.append(SubQuery(match_terms, {"entity_id": pool[: budget.max_set_filter]}, budget.evidence_entities,
+                                diversify="entity_id", clause=-1, pool=budget.match_k, match=True))
+    elif ids and target in ("person", "project", "group"):
         # The full retrieval (BM25 + vectors + reranker) with the question, restricted to the chunks of the
         # set's members: it picks the members the question describes (funder, topic, dates), one chunk each.
         queries.append(SubQuery(text, {"entity_id": ids[: budget.max_set_filter]}, budget.evidence_entities,
@@ -336,8 +436,11 @@ def _render_set(text: str, target: str, ids: list[str], desc: list[str], exact: 
     if target in SECTION_FOR_TARGET and owners:
         queries.append(SubQuery(text, {"entity_id": owners, "Section": SECTION_FOR_TARGET[target]}, budget.evidence_entities))
     queries.append(SubQuery(text, None, budget.top_k))
+    matching = bool(match_terms) and target in ("person", "project")
     return ClauseResult(mode="set", target=target, ids=ids, facts=render(ids), queries=queries, exact=exact,
-                        notes=notes, render=None if keep_order else render)
+                        notes=notes, render=None if keep_order or matching else render, bonus=set(bonus or ()),
+                        render_bands=render_bands if matching else None, budget=budget,
+                        candidates=list(candidates or ids) if matching else [])
 
 
 def _render_entities(text: str, anchors: list[str], target: str | None, store: EntityStore,
@@ -354,6 +457,7 @@ def _render_entities(text: str, anchors: list[str], target: str | None, store: E
         if type_of(a) == "person":
             facts.append(f"- {store.row(a)} | {len(e.get('projects') or [])} projects, "
                          f"{len(e.get('publications') or [])} publications in the index")
+            facts.extend(_project_lines(e.get("projects") or [], store))
         elif type_of(a) in ("project", "group"):
             facts.append(f"- {store.row(a)}")
     queries.append(SubQuery(text, None, budget.top_k))
@@ -361,6 +465,20 @@ def _render_entities(text: str, anchors: list[str], target: str | None, store: E
     if block and estimate_tokens(block) > budget.max_fact_tokens:
         block = block[: int(budget.max_fact_tokens * 3.5)]
     return ClauseResult(mode="entity", target=target, ids=anchors, facts=block, queries=queries)
+
+
+PROFILE_PROJECTS = 5
+
+
+def _project_lines(project_ids: list[str], store: EntityStore) -> list[str]:
+    """A person's projects by name, most recent first: all of them up to PROFILE_PROJECTS, else the most
+    recent ones and how many more (a count alone does not let the answer name them)."""
+    ids = [p for p in project_ids if store.get(p)]
+    ids.sort(key=lambda p: (store.get(p) or {}).get("start") or "", reverse=True)
+    lines = [f"  - project: {store.row(p)}" for p in ids[:PROFILE_PROJECTS]]
+    if len(ids) > PROFILE_PROJECTS:
+        lines.append(f"  - ... and {len(ids) - PROFILE_PROJECTS} older projects")
+    return lines
 
 
 # relation name of the retrieval map -> relation target in the entity store
@@ -416,6 +534,11 @@ def compile_map(plan: dict[str, Any], store: EntityStore, budget: Budget) -> tup
                       "keywords": list(b.get("keywords") or [])})
     if not built:
         return [], set()
+    # The types the question asks for: when some branch reaches one of them, a branch that ends elsewhere
+    # (e.g. "groups of the members of IS" for "which researcher of IS ...") is a wrong path and is dropped.
+    asked = {t for t in (_target(c, plan) for c in plan.get("clauses") or []) if t}
+    if asked and any(x["target"] in asked for x in built):
+        built = [x for x in built if x["target"] in asked]
     combine = plan.get("combine", "separate")
     if combine in ("intersect", "union"):
         joined = []
@@ -439,15 +562,19 @@ def compile_map(plan: dict[str, Any], store: EntityStore, budget: Budget) -> tup
                            "keywords": list(dict.fromkeys(k for x in same for k in x["keywords"]))})
         built = joined
     share = len(built)
-    part = Budget(max_rows=max(8, budget.max_rows // share), max_fact_tokens=max(300, budget.max_fact_tokens // share),
-                  evidence_entities=max(4, budget.evidence_entities // share), top_k=budget.top_k,
-                  anchor_chunks=budget.anchor_chunks, max_anchor_queries=budget.max_anchor_queries,
-                  max_set_filter=budget.max_set_filter)
+    part = dataclasses.replace(budget, max_rows=max(8, budget.max_rows // share),
+                               max_fact_tokens=max(300, budget.max_fact_tokens // share),
+                               evidence_entities=max(4, budget.evidence_entities // share))
     results = []
     for x in built:
         anchors = x.get("anchors") or [x["anchor"]]
-        text = (". ".join(x["keywords"]) + ". " + query) if x["keywords"] else query
-        results.append(_render_set(text, x["target"], x["ids"], x["desc"], True, x["notes"], store, part, anchors))
+        # The branch's keywords are matched against its members (match / possible / no match). Without
+        # keywords, a topic the question states ('... about X') is matched; else it is a plain relation.
+        stated = " ".join(_topic_terms(query, anchors, store, after_marker=True))
+        keywords = [k for k in x["keywords"] if not stated or not set(_words(k)) <= set(_words(stated))]
+        terms = ", ".join(([stated] if stated else []) + keywords) or None
+        results.append(_render_set(query, x["target"], x["ids"], x["desc"], True, x["notes"], store, part, anchors,
+                                   match_terms=terms))
     return results, {a for x in built for a in (x.get("anchors") or [x["anchor"]])}
 
 

@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langchain_openai import ChatOpenAI
 import diagnostics
 from qu_integration import QUSettings, QueryUnderstanding
+from query_understanding.contract import _norm_words, keywords_in
 from query_understanding.config import load_config
 from query_understanding.structured import SubQuery
 from rag_client import REQUEST_TIMEOUT, pesquisar, pesquisar_com_traco, pesquisar_varias, pesquisar_varias_com_traco
@@ -149,11 +150,21 @@ prompt_extracao = ChatPromptTemplate.from_messages([
                 "RULE 2: If there is no proper name, return the 3 most important concepts, preferably translated into ENGLISH.\n"
                 "RULE 3: If the question refers to MORE THAN ONE named entity (e.g. a person AND a project, or a group AND a project), "
                 "return each entity separately, separated by ' | ' (e.g. 'João Silva | Projeto XPTO').\n"
-                "RULE 4: If the question cites the IDENTIFIER of a funding call (e.g. HORIZON-CL4-2027-04-DIGITAL-EMERGING-05), return it exactly.\n"
+                "RULE 4: If the question itself cites the IDENTIFIER of a funding call (a code of capital letters, digits and dashes), "
+                "return it exactly as written. Never return an identifier or a name that is not in the question.\n"
                 "Return ONLY the search text, without quotes, without extra punctuation and without explanations."),
     ("human", "{pergunta}")
 ])
 extrator_alvos = prompt_extracao | slm_extrator | StrOutputParser()
+_PALAVRAS_PROMPT = set(_norm_words(" ".join(str(m.prompt.template) for m in prompt_extracao.messages)))
+
+
+def _copiada_do_prompt(palavra_chave: str) -> bool:
+    """Every word of the keyword is in the extraction prompt (an example copied, not taken from the question)."""
+    palavras = set(_norm_words(palavra_chave))
+    return bool(palavras) and palavras <= _PALAVRAS_PROMPT
+
+
 # The same keyword extraction for the query-understanding path. With Ollama it uses the planner's context
 # size, so the shared small model is not reloaded between the two calls of one question.
 extrator_alvos_qu = extrator_alvos if LLM_PROVIDER == "openai" else prompt_extracao | ChatOllama(
@@ -298,6 +309,17 @@ def _consultas_qu(pergunta: str, planeadas: list[Any], palavras_chave: list[str]
     return [("pergunta", pergunta_sq), *_alternar(chave_palavras, plano)]
 
 
+def _melhor_por_entidade(resultados: list[dict[str, Any]]) -> dict[str, float]:
+    """The best reranker score of each entity among the results (a result without a score is skipped)."""
+    melhor: dict[str, float] = {}
+    for d in resultados:
+        entidade = str((d.get("metadata") or {}).get("entity_id") or "")
+        pontuacao = d.get("score")
+        if entidade and isinstance(pontuacao, (int, float)):
+            melhor[entidade] = max(melhor.get(entidade, float("-inf")), float(pontuacao))
+    return melhor
+
+
 def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Preparacao | None:
     """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path.
 
@@ -324,6 +346,9 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
         print(f"[QU] keyword extraction failed: {erro}")
         saida_slm = ""
     _, palavras_chave = parse_targets(saida_slm, CALLS_ENABLED)
+    # The small model sometimes returns the prompt's own examples as keywords: one made only of words of
+    # the extraction prompt and sharing none with the question is dropped (a translated concept is kept).
+    palavras_chave = [k for k in palavras_chave if keywords_in([k], pergunta) or not _copiada_do_prompt(k)]
     extracao_s = time.perf_counter() - inicio
 
     topicos = set(plano.get("topics") or [])
@@ -339,17 +364,24 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
         listas = []
         tracos: list[dict[str, Any]] = []
         recuperacao_start = time.perf_counter()
+        brutos = []
         for _, sq in consultas:
-            k = sq.top_k * 3 if sq.diversify else sq.top_k
+            k = sq.pool or (sq.top_k * 3 if sq.diversify else sq.top_k)
             if diagnostico is None:
                 resultados = pesquisar(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
             else:
                 resultados, traco = pesquisar_com_traco(sq.text, REQUEST_TIMEOUT, top_k=k, where=sq.where)
                 tracos.append(traco)
+            brutos.append(resultados)
             listas.append(_por_entidade(resultados, sq.top_k) if sq.diversify else resultados)
-        for (_, sq), lista in zip(consultas, listas):
-            if sq.clause is not None:  # a search over a set's members re-orders that set's rows
-                estruturado.clauses[sq.clause].prefer([str(d.get("metadata", {}).get("entity_id", "")) for d in lista])
+        for (_, sq), lista, resultados in zip(consultas, listas, brutos):
+            if sq.clause is None:
+                continue
+            clausula = estruturado.clauses[sq.clause]
+            if sq.match:  # each member's best reranker score bands the set: match / possible / no match
+                clausula.match(_melhor_por_entidade(resultados))
+            else:  # a search over a set's members re-orders that set's rows
+                clausula.prefer([str(d.get("metadata", {}).get("entity_id", "")) for d in lista])
         # As in the off path: the full question gets half of the slots, the other searches share the rest.
         documentos = combinar(listas[0], listas[1:], TOP_K, cisuc_key)
         if diagnostico is not None:
@@ -365,7 +397,7 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
                     "intent": plano["intent"], "operation": plano.get("operation"), "topics": plano.get("topics", []),
                     "entities": [{"id": e["id"], "type": e["type"], "name": e.get("name")} for e in plano.get("entities", [])],
                     "clauses": [{"mode": c.mode, "target": c.target, "n": len(c.ids), "exact": c.exact,
-                                 "ids": c.ids[:200]} for c in estruturado.clauses],
+                                 "ids": c.ids[:200], "notes": c.notes} for c in estruturado.clauses],
                     "plan_s": plano_s,
                     "keywords": palavras_chave,
                     "query_kinds": [tipo for tipo, _ in consultas],

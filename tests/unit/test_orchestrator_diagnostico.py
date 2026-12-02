@@ -199,3 +199,20 @@ def test_qu_searches_keep_the_keywords_and_alternate_them_with_the_plan():
         ("keyword", "Ana", None), ("filtered", "q", {"entity_id": "person:1"}),
         ("keyword", "XPTO", None), ("filtered", "q", {"entity_id": "person:2"}),
     ]
+
+
+def test_a_keyword_copied_from_the_extraction_prompt_is_recognised():
+    assert orchestrator._copiada_do_prompt("João Silva")
+    assert orchestrator._copiada_do_prompt("Projeto XPTO")
+    assert not orchestrator._copiada_do_prompt("health informatics")
+    assert not orchestrator._copiada_do_prompt("Nuno Laranjeiro")
+    assert not orchestrator._copiada_do_prompt("")
+
+
+def test_best_score_per_entity_skips_results_without_a_score():
+    resultados = [{"metadata": {"entity_id": "project:1"}, "score": 1.5},
+                  {"metadata": {"entity_id": "project:1"}, "score": 3.0},
+                  {"metadata": {"entity_id": "project:2"}, "score": -2.0},
+                  {"metadata": {"entity_id": "project:3"}},
+                  {"metadata": {}, "score": 9.0}]
+    assert orchestrator._melhor_por_entidade(resultados) == {"project:1": 3.0, "project:2": -2.0}

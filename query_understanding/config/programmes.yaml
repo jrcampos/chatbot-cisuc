@@ -18,7 +18,7 @@ programmes:
   - {id: cost, name: COST Actions, patterns: [' cost action', ' cost programme ', ' cost ca\d+', ' acao cost ', ' acoes cost ', '^ cost ']}
   - {id: erasmus, name: Erasmus+, patterns: [' erasmus ']}
   - {id: interreg, name: Interreg, patterns: [' interreg ', ' sudoe ', ' poctep ']}
-  - {id: fct, name: FCT, patterns: [' fct ', ' fundacao para a ciencia ', ' foundation for science and technology ']}
+  - {id: fct, name: FCT, patterns: [' fct ', ' fundacao para a ciencia ', ' fundacao para ciencia ', ' fundacao da ciencia e tecnologia ', ' foundation for science and technology ', ' portuguese science foundation ']}
   - {id: ani, name: ANI, patterns: [' ani ', ' agencia nacional de inovacao ', ' adi ', ' agencia de inovacao ']}
   - {id: pt2030, name: Portugal 2030, patterns: [' pt2030 ', ' p2030 ', ' portugal 2030 ', ' pt 2030 ']}
   - {id: p2020, name: Portugal 2020, patterns: [' p2020 ', ' portugal 2020 ', ' pt2020 ', ' pt 2020 ']}

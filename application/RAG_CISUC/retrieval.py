@@ -420,12 +420,11 @@ def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | Non
     pool_docs = [entry["doc"] for entry in sorted_entries[:pool_size]]
 
     rerank_start = time.time()
-    if trace is None:
-        top_docs = _rerank_pool(pool_docs, query, top_k)
-    else:
-        # Same helper _rerank_pool uses, but keeping the scores for the trace.
-        reranked = _rerank_com_pontuacoes(pool_docs, query)
-        top_docs = [doc for doc, _ in reranked][:top_k]
+    # The scores are kept: each result carries its cross-encoder score, which callers can use to decide
+    # how relevant a chunk is (not only its rank), and the trace reports them.
+    reranked = _rerank_com_pontuacoes(pool_docs, query)
+    top_docs = [doc for doc, _ in reranked][:top_k]
+    top_scores = [float(score) for _, score in reranked][:top_k]
     rerank_s = time.time() - rerank_start
 
     print(
@@ -435,10 +434,11 @@ def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | Non
 
     # 6. Format results for JSON serialization
     resultados: list[dict[str, Any]] = []
-    for doc in top_docs:
+    for doc, score in zip(top_docs, top_scores):
         resultados.append({
             "text": doc.page_content,
-            "metadata": getattr(doc, "metadata", {}) or {}
+            "metadata": getattr(doc, "metadata", {}) or {},
+            "score": round(score, 4),
         })
 
     if trace is not None:

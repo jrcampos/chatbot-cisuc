@@ -52,6 +52,10 @@ _CLAUSE_SPLIT = re.compile(r"\?\s+|\s+(?:e|and)\s+(?=(?:quem|qual|quais|onde|com
 _DEMONSTRATIVE = re.compile(r" ((esse|essa|este|esta|desse|dessa|deste|desta|nesse|nessa|aquele|aquela|that|this|those|"
                             r"these) (grupo|projeto|projecto|pessoa|investigador\w*|professor\w*|artigo|group|project|"
                             r"person|researcher|professor|paper|one)|(his|her|their|dele|dela|deles|delas)) ")
+# A message with at least this many content words is searched rather than answered with a clarification.
+MIN_TOKENS_TO_SEARCH = 7
+
+
 def _points_outside(q: str) -> bool:
     """A demonstrative/possessive whose noun was not introduced earlier in the same message
     ("... um projeto ..., e qual é esse projeto?" points inside the message)."""
@@ -240,6 +244,13 @@ class SingleCallPlanner:
             kind = "referent"          # "Quem coordena esse grupo?": names a thing only by pointing at it
         elif not groups and not descriptors and rule_clar:
             kind = "broad"
+        if kind in ("referent", "broad", "generic") and len(self._content_tokens(q)) >= MIN_TOKENS_TO_SEARCH:
+            # A long message carries enough to search with even if one phrase points elsewhere ("the
+            # researchers mentioned"): answering from what it describes beats asking for a referent.
+            kind = None
+            notes.append("clarification_overridden_by_content")
+            if intent == "clarification":
+                intent = self._retrieval_intent(ext["operation"])
         if kind:
             plan = self._base(q, lang, "clarification", CONF[ext["confidence"]], [], [], {}, notes)
             plan["operation"] = ext["operation"]

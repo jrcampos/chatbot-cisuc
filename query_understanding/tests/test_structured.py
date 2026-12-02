@@ -84,8 +84,11 @@ def test_who_works_on_area_is_a_set_with_counts_and_bounded_evidence():
     assert (c.mode, c.target, c.ids, c.exact) == ("set", "person", ["person:1", "person:2"], False)
     assert "2 researchers" in sp.facts and "By research group: AC 1, IS 1." in sp.facts
     assert "1 researchers have no area classification" not in sp.facts
-    q = sp.queries[0]                     # one search over all members, evidence for at most 1 of them
-    assert (q.where, q.top_k, q.diversify) == ({"entity_id": ["person:1", "person:2"]}, 1, "entity_id")
+    # one match search over every candidate (labels are only a bonus), evidence for at most 1 of them
+    q = sp.queries[0]
+    assert (q.where, q.top_k, q.diversify, q.match) == (
+        {"entity_id": ["person:1", "person:2", "person:3"]}, 1, "entity_id", True)
+    assert c.bonus == {"person:1", "person:2"}
     assert sp.queries[-1].where is None                                            # unfiltered search always kept
 
 
@@ -193,11 +196,13 @@ def test_criterion_outside_the_taxonomy_matches_keywords():
     assert "matched by keywords" in sp.facts
 
 
-def test_unmatched_criterion_falls_back_to_search_not_to_everything():
+def test_a_criterion_outside_the_labels_is_matched_by_similarity_and_lists_nothing_before_it():
     p = plan("Who works on quantum gravity?", ["people"])
     p["descriptors"] = [{"ref": "d1", "population": "people", "attribute": "research_area", "value": "quantum gravity"}]
     sp = compile_plan(p, STORE, Budget())
-    assert sp.clauses[0].mode == "open" and sp.clauses[0].ids == []
+    c = sp.clauses[0]
+    assert c.mode == "set" and c.ids == [] and c.candidates == ["person:1", "person:2", "person:3"]
+    assert sp.queries[0].text == "quantum gravity" and sp.queries[0].match
 
 
 def test_published_with_is_coauthorship():
@@ -254,8 +259,8 @@ def test_named_entities_get_their_own_search_also_in_a_set_and_are_not_duplicate
 
 def test_an_unmatched_criterion_still_searches_the_named_entities():
     sp = compile_plan(plan("Which projects besides P10 do zzqx?", ["projects"], "list", ["project:10"]), STORE)
-    assert sp.clauses[0].mode == "open"
-    assert [q.where for q in sp.queries] == [{"entity_id": "project:10"}, None]
+    wheres = [q.where for q in sp.queries]
+    assert {"entity_id": "project:10"} in wheres and wheres[-1] is None
 
 
 PROGRAMMES = [{"id": "fct", "patterns": [" fct "]}, {"id": "h2020", "patterns": [" h2020 "]}]
@@ -282,7 +287,8 @@ def test_map_branch_follows_its_path_and_filter_and_ranks_with_its_keywords():
     sp = compile_plan(p, MAP_STORE)
     c = sp.clauses[0]
     assert c.ids == ["project:10"] and "map" in c.notes and "programme fct" in c.facts
-    assert sp.queries[0].text.startswith("networks. ") and sp.queries[0].where == {"entity_id": ["project:10"]}
+    q = sp.queries[0]                     # the branch keywords alone are matched against its members
+    assert (q.text, q.where, q.match, q.pool) == ("networks", {"entity_id": ["project:10"]}, True, 40)
 
 
 def test_a_filter_that_empties_the_set_is_relaxed():
@@ -327,3 +333,81 @@ def test_a_derived_set_the_map_does_not_reach_is_kept():
                [{"refs": ["e1"], "path": ["projects"], "target": "project"}], topics=("people",))
     targets = [c.target for c in compile_plan(p, MAP_STORE).clauses]
     assert targets == ["project", "person"]
+
+
+def test_a_person_profile_names_their_projects_most_recent_first():
+    sp = compile_plan(plan("Tell me about Bruno Costa", ["people"], "describe", ["person:2"], intent="explanation"),
+                      STORE, Budget())
+    assert sp.facts.index("project: P11") < sp.facts.index("project: P10")
+
+
+def test_a_long_project_list_is_cut_with_a_count():
+    from query_understanding.structured import PROFILE_PROJECTS
+    many = {f"project:{n}": {"id": f"project:{n}", "title": f"Q{n}", "start": f"20{n}-01-01", "members": ["person:9"],
+                             "groups": []} for n in range(10, 10 + PROFILE_PROJECTS + 2)}
+    index = {**INDEX, "people": {**INDEX["people"], "person:9": person(9, "Dora Reis", ["ac"], projects=list(many))},
+             "projects": {**INDEX["projects"], **many}}
+    store = EntityStore(index, TAXONOMY)
+    sp = compile_plan(plan("Tell me about Dora Reis", ["people"], "describe", ["person:9"], intent="explanation"),
+                      store, Budget())
+    assert sp.facts.count("project: Q") == PROFILE_PROJECTS
+    assert "and 2 older projects" in sp.facts and "project: Q16" in sp.facts and "project: Q10" not in sp.facts
+
+
+def test_a_map_branch_ending_at_a_type_the_question_does_not_ask_for_is_dropped():
+    p = mapped("Which researcher of the AC group works on P10?", ["group:ac", "project:10"],
+               [{"refs": ["e1"], "path": ["people", "groups"], "target": "group"},
+                {"refs": ["e2"], "path": ["people"], "target": "person"}])
+    targets = [c.target for c in compile_plan(p, MAP_STORE).clauses if "map" in c.notes]
+    assert targets == ["person"]
+
+
+def _matched_clause(ids, bonus=()):
+    from query_understanding.structured import ClauseResult
+    seen = {}
+
+    def bands(matched, possible, rest):
+        seen.update(matched=matched, possible=possible, rest=rest)
+        return "banded"
+    return ClauseResult(mode="set", target="project", ids=list(ids), bonus=set(bonus), candidates=list(ids),
+                        render_bands=bands, budget=Budget()), seen
+
+
+def test_match_bands_members_relative_to_the_best_with_floors():
+    c, seen = _matched_clause(["p1", "p2", "p3", "p4", "p5"])
+    c.match({"p1": 8.0, "p2": 5.3, "p3": 4.1, "p4": -9.0})        # p5 never reached the reranked pool
+    assert (seen["matched"], seen["possible"], seen["rest"]) == (["p1", "p2"], ["p3"], 2)
+    assert c.ids == ["p1", "p2", "p3"] and c.facts == "banded" and "match:2/1/2" in c.notes
+
+
+def test_match_with_a_weak_best_has_no_match_but_keeps_the_close_ones_as_possible():
+    c, seen = _matched_clause(["p1", "p2", "p3"])
+    c.match({"p1": 0.5, "p2": -2.0, "p3": -8.0})
+    assert (seen["matched"], seen["possible"], seen["rest"]) == ([], ["p1", "p2"], 1)
+
+
+def test_a_labelled_member_counts_as_a_match_from_the_possible_band():
+    c, seen = _matched_clause(["p1", "p2", "p3"], bonus={"p2", "p3"})
+    c.match({"p1": 6.0, "p2": 1.5})                                 # p3 labelled but not scored
+    assert seen["matched"] == ["p1", "p2"] and seen["possible"] == ["p3"]
+
+
+def test_no_scores_leave_the_set_as_built():
+    c, seen = _matched_clause(["p1", "p2"])
+    c.match({})
+    assert c.ids == ["p1", "p2"] and not seen
+
+
+def test_topic_terms_drop_the_anchor_names_and_need_a_marker_for_a_map_branch():
+    from query_understanding.structured import _topic_terms
+    q = "Which projects of Bruno Costa are about health informatics?"
+    assert _topic_terms(q, ["person:2"], MAP_STORE) == ["health", "informatics"]
+    assert _topic_terms(q, ["person:2"], MAP_STORE, after_marker=True) == ["health", "informatics"]
+    assert _topic_terms("Which FCT projects has Bruno Costa led?", ["person:2"], MAP_STORE, after_marker=True) == []
+
+
+def test_a_relation_set_with_a_stated_topic_is_matched_on_it():
+    sp = compile_plan(plan("Which projects of Bruno Costa are about web networks?", ["projects"], "list", ["person:2"]),
+                      MAP_STORE)
+    q = sp.queries[0]
+    assert q.match and q.text == "web networks"

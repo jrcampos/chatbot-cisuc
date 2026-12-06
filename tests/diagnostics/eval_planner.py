@@ -6,6 +6,7 @@ asks instead of searching, or falls back. Minutes instead of the ~16 h of a Raga
 
   python3 tests/diagnostics/eval_planner.py run [--out DIR] [--split dev|test|all] [--limit N]
   python3 tests/diagnostics/eval_planner.py compare BASE_DIR RUN_DIR [RUN_DIR ...]
+  python3 tests/diagnostics/eval_planner.py split --out FILE [--split dev|test|all]   (ground truth for the Ragas run)
 
 Needs an Ollama with the QU model at OLLAMA_URL (model: QU_MODEL, default llama3.1:8b; QU_TIMEOUT_S, default 30),
 the entity index file (preprocessing/structured/entity_index.py output), the English ground truth and corpus.json
@@ -55,6 +56,27 @@ def amostra_desenvolvimento(qa_pairs: list[dict[str, Any]], tamanho: int, seed: 
         n = min(len(indices), max(1, round(len(indices) * tamanho / len(qa_pairs))))
         escolhidas += rng.sample(indices, n)
     return sorted(escolhidas)[:tamanho]
+
+
+def selecionar_indices(qa_pairs: list[dict[str, Any]], split: str, dev_size: int) -> list[int]:
+    """Indices of the questions of a split: dev (the fixed sample), test (the rest) or all."""
+    if split == "all":
+        return list(range(len(qa_pairs)))
+    dev = set(amostra_desenvolvimento(qa_pairs, dev_size))
+    return [i for i in range(len(qa_pairs)) if (i in dev) == (split == "dev")]
+
+
+def dividir(args: argparse.Namespace) -> int:
+    """Writes the ground truth restricted to a split, in the same format, for the Ragas evaluator
+    (RAGAS_GROUND_TRUTH_FILE): the dev questions the planner was tuned on are the ones the judge sees."""
+    gt = json.loads(Path(args.ground_truth).read_text(encoding="utf-8"))
+    qa = gt["qa_pairs"]
+    escolhidas = [qa[i] for i in selecionar_indices(qa, args.split, args.dev_size)]
+    saida = Path(args.out)
+    saida.parent.mkdir(parents=True, exist_ok=True)
+    saida.write_text(json.dumps({**gt, "qa_pairs": escolhidas}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(escolhidas)} questions ({args.split}) -> {saida}")
+    return 0
 
 
 def corresponde(ent: gold.Entidade, eid: str, nome: str) -> bool:
@@ -165,10 +187,7 @@ def ler_registos(pasta: Path) -> list[dict[str, Any]]:
 
 def correr(args: argparse.Namespace) -> int:
     qa = json.loads(Path(args.ground_truth).read_text(encoding="utf-8"))["qa_pairs"]
-    indices = list(range(len(qa)))
-    if args.split != "all":
-        dev = set(amostra_desenvolvimento(qa, args.dev_size))
-        indices = [i for i in indices if (i in dev) == (args.split == "dev")]
+    indices = selecionar_indices(qa, args.split, args.dev_size)
     if args.limit:
         passo = max(1, len(indices) // args.limit)
         indices = indices[::passo][: args.limit]
@@ -207,9 +226,17 @@ def main(argv: list[str]) -> int:
     r.add_argument("--limit", type=int, default=0, help="N questions spread over the selection (smoke test)")
     c = sub.add_parser("compare")
     c.add_argument("pastas", nargs="+")
+    s = sub.add_parser("split", help="write the ground truth restricted to a split (for the Ragas evaluator)")
+    s.add_argument("--out", required=True)
+    s.add_argument("--ground-truth", default=os.environ.get(
+        "DIAG_GROUND_TRUTH_FILE", "tests/qa_generation/output/ragas_ground_truth_en.json"))
+    s.add_argument("--split", choices=("dev", "test", "all"), default="dev")
+    s.add_argument("--dev-size", type=int, default=100)
     args = ap.parse_args(argv)
     if args.comando == "run":
         return correr(args)
+    if args.comando == "split":
+        return dividir(args)
     pastas = [Path(p) for p in args.pastas]
     base = ler_registos(pastas[0])
     texto = "\n".join(l for p in pastas[1:] for l in comparar(pastas[0].name, base, p.name, ler_registos(p)))

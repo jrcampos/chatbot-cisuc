@@ -103,3 +103,17 @@ def test_the_comparison_counts_questions_that_got_worse_and_better():
     nova = [rec(f"q{i}", modo_errado=False) for i in range(10)]
     texto = "\n".join(ep.comparar("base", base, "nova", nova))
     assert "| modo errado | 6 | 0 | 0 | 6 | 0.031 |" in texto
+
+
+def test_split_writes_the_dev_and_the_test_ground_truth_without_overlap(tmp_path):
+    qa = [{"question": f"q{i}", "topico": "A" if i < 60 else "B"} for i in range(100)]
+    gt = tmp_path / "gt.json"
+    gt.write_text(json.dumps({"origem": "x", "qa_pairs": qa}), encoding="utf-8")
+    saidas = {}
+    for split in ("dev", "test"):
+        out = tmp_path / split / "gt.json"
+        assert ep.main(["split", "--out", str(out), "--ground-truth", str(gt), "--split", split, "--dev-size", "10"]) == 0
+        saidas[split] = json.loads(out.read_text(encoding="utf-8"))
+    assert saidas["dev"]["origem"] == "x" and len(saidas["dev"]["qa_pairs"]) == 10 and len(saidas["test"]["qa_pairs"]) == 90
+    dev, test = ({q["question"] for q in saidas[s]["qa_pairs"]} for s in ("dev", "test"))
+    assert not dev & test and len(dev | test) == 100

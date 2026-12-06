@@ -189,6 +189,153 @@ class TestPromptEUsoDeTokens:
         assert diag["uso_llm"] is None
 
 
+# ---------------------------------------------------------------- path, reason and the QU switches
+import dataclasses  # noqa: E402
+
+from query_understanding.planner import plan_failure  # noqa: E402
+from query_understanding.structured import ClauseResult, StructuredPlan  # noqa: E402
+from query_understanding.switches import SWITCHES  # noqa: E402
+
+
+class QUFalso:
+    """Stands in for QueryUnderstanding: a scripted plan (None = the planner failed), no model."""
+    ready = True
+
+    def __init__(self, plano, estruturado=None):
+        self.plano = plano
+        self.estruturado = estruturado or StructuredPlan([], None)
+        self.intents_geradas = []
+
+    def plan(self, pergunta):
+        if self.plano is None:
+            plan_failure.set("timeout")
+        return self.plano
+
+    def direct_answer(self, plano):
+        return "canned reply" if plano["intent"] in ("clarification", "off_topic", "forbidden") else None
+
+    def compile(self, plano, calls_enabled):
+        return self.estruturado
+
+    def notes(self, plano):
+        return ""
+
+    def temperature(self, plano):
+        self.intents_geradas.append(plano["intent"])
+        return 0.2
+
+    def log(self, *args, **kwargs):
+        pass
+
+
+def um_plano(intent, modo="llm", clarify=None):
+    p = {"query": PERGUNTA, "intent": intent, "operation": "lookup", "topics": [], "entities": [], "lang": "en",
+         "notes": [], "extractor": {"mode": modo}}
+    if clarify:
+        p["clarify"] = clarify
+    return p
+
+
+@pytest.fixture
+def com_qu(client, monkeypatch):
+    """The orchestrator with QU_MODE=on and a scripted QU. Returns the installer: com_qu(QUFalso(...))."""
+    for nome in SWITCHES:
+        monkeypatch.delenv(nome, raising=False)
+    monkeypatch.setattr(orchestrator, "QU_SETTINGS", dataclasses.replace(orchestrator.QU_SETTINGS, mode="on"))
+
+    class ExtratorQU:
+        def invoke(self, _):
+            return " Ana | XPTO "
+
+    class GeradorFalso:
+        def invoke(self, entrada):
+            return "answer using: " + entrada["context"][:20]
+
+    monkeypatch.setattr(orchestrator, "extrator_alvos_qu", ExtratorQU())
+    monkeypatch.setattr(orchestrator, "_gerador", lambda temperatura: GeradorFalso())
+
+    def instalar(falso):
+        monkeypatch.setattr(orchestrator, "qu", falso)
+        return falso
+    return instalar
+
+
+def avaliar(client, **extra):
+    return client.post("/chat/avaliacao", json={"pergunta": PERGUNTA, **extra}).json()
+
+
+class TestCaminhoEInterruptores:
+    def test_the_base_path_says_why_it_answered(self, client):
+        r = avaliar(client)
+        assert (r["caminho"], r["motivo"], r["bloco_primeiro"]) == ("base", "qu_off", False)
+        assert {"alvos", "contexts", "response"} <= set(r)            # the keys the evaluator already reads
+
+    def test_qu_off_in_the_request_is_reported(self, client):
+        assert avaliar(client, qu="off")["motivo"] == "forced_off"
+
+    def test_an_unknown_qu_value_is_rejected(self, client):
+        assert client.post("/chat/avaliacao", json={"pergunta": PERGUNTA, "qu": "maybe"}).status_code == 422
+
+    def test_a_failed_plan_reports_its_reason(self, client, com_qu):
+        com_qu(QUFalso(None))
+        r = avaliar(client)
+        assert (r["caminho"], r["motivo"]) == ("base", "timeout") and r["contexts"]
+
+    def test_qu_off_in_the_request_skips_a_working_qu(self, client, com_qu):
+        com_qu(QUFalso(um_plano("fact_lookup")))
+        assert avaliar(client)["caminho"] == "qu"
+        forcado = avaliar(client, qu="off")
+        assert (forcado["caminho"], forcado["motivo"]) == ("base", "forced_off")
+
+    def test_a_model_off_topic_is_answered_directly_by_default(self, client, com_qu):
+        com_qu(QUFalso(um_plano("off_topic")))
+        r = avaliar(client)
+        assert (r["caminho"], r["motivo"], r["response"], r["contexts"]) == ("direta", "off_topic", "canned reply", [])
+
+    def test_a_model_off_topic_is_searched_with_retrieve_on_direct(self, client, com_qu, monkeypatch):
+        monkeypatch.setenv("QU_RETRIEVE_ON_DIRECT", "true")
+        falso = com_qu(QUFalso(um_plano("off_topic")))
+        r = avaliar(client)
+        assert r["caminho"] == "qu" and r["contexts"] and r["response"].startswith("answer using")
+        assert falso.intents_geradas == ["fact_lookup"]                # answered as a lookup, not as off_topic
+
+    def test_the_rule_gate_never_searches(self, client, com_qu, monkeypatch):
+        monkeypatch.setenv("QU_RETRIEVE_ON_DIRECT", "true")
+        com_qu(QUFalso(um_plano("off_topic", modo="gate")))
+        assert avaliar(client)["caminho"] == "direta"
+
+    def test_forbidden_is_never_searched(self, client, com_qu, monkeypatch):
+        monkeypatch.setenv("QU_RETRIEVE_ON_DIRECT", "true")
+        com_qu(QUFalso(um_plano("forbidden")))
+        assert avaliar(client)["caminho"] == "direta"
+
+    @pytest.mark.parametrize("tipo,procura", [("referent", False), ("entity", False), ("broad", True), ("generic", True)])
+    def test_only_clarifications_that_need_context_are_still_asked(self, client, com_qu, monkeypatch, tipo, procura):
+        monkeypatch.setenv("QU_RETRIEVE_ON_DIRECT", "true")
+        com_qu(QUFalso(um_plano("clarification", clarify={"kind": tipo, "question": "?", "options": []})))
+        assert (avaliar(client)["caminho"] == "qu") is procura
+
+    FACTOS = "Structured profile from the CISUC index:\n- Ana"
+
+    def test_the_profile_block_is_first_by_default(self, client, com_qu):
+        com_qu(QUFalso(um_plano("fact_lookup"), StructuredPlan([ClauseResult(mode="entity", facts=self.FACTOS)])))
+        r = avaliar(client)
+        assert r["bloco_primeiro"] is True and r["contexts"][0] == self.FACTOS
+
+    def test_no_profile_block_for_an_entity_lookup_with_facts_entity_mode(self, client, com_qu, monkeypatch):
+        monkeypatch.setenv("QU_FACTS_ENTITY_MODE", "true")
+        com_qu(QUFalso(um_plano("fact_lookup"), StructuredPlan([ClauseResult(mode="entity", facts=self.FACTOS)])))
+        r = avaliar(client)
+        assert r["bloco_primeiro"] is False and self.FACTOS not in r["contexts"]
+
+    def test_a_set_answer_keeps_its_block_with_facts_entity_mode(self, client, com_qu, monkeypatch):
+        monkeypatch.setenv("QU_FACTS_ENTITY_MODE", "true")
+        bloco = "Exact result from the CISUC structured index: 3 projects"
+        com_qu(QUFalso(um_plano("fact_lookup"), StructuredPlan([ClauseResult(mode="set", target="project", facts=bloco)])))
+        r = avaliar(client)
+        assert r["bloco_primeiro"] is True and r["contexts"][0] == bloco
+
+
 def test_qu_searches_keep_the_keywords_and_alternate_them_with_the_plan():
     from query_understanding.structured import SubQuery
     planeadas = [SubQuery("q", {"entity_id": "person:1"}, 3), SubQuery("q", {"entity_id": "person:2"}, 3),

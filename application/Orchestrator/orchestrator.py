@@ -24,14 +24,16 @@ from langchain_ollama import ChatOllama
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 import uvicorn
-from typing import Generator, Any, AsyncGenerator
+from typing import Generator, Any, AsyncGenerator, Literal
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_openai import ChatOpenAI
 import diagnostics
 from qu_integration import QUSettings, QueryUnderstanding
 from query_understanding.contract import _norm_words, keywords_in
 from query_understanding.config import load_config
+from query_understanding.planner import plan_failure
 from query_understanding.structured import SubQuery
+from query_understanding.switches import enabled
 from rag_client import REQUEST_TIMEOUT, pesquisar, pesquisar_com_traco, pesquisar_varias, pesquisar_varias_com_traco
 from routing import (CALLS, CISUC, ROUTING_RULE, build_context, calls_key, cisuc_key, combinar, intercalar_resultados,
                      parse_targets)
@@ -201,6 +203,9 @@ gerador_com_uso = prompt_resposta | llm_principal
 
 class ChatRequest(BaseModel):
     pergunta: str = Field(..., description="The user's question to be processed.")
+    qu: Literal["on", "off"] | None = Field(
+        default=None, description='"off" answers this request with the Base path (keyword extraction + hybrid '
+                                  'retrieval) even when QU_MODE=on, so both paths can be compared on one server.')
 
 class DiagnosticoRequest(ChatRequest):
     gerar: bool = Field(default=True, description="False stops after retrieval (no answer is generated).")
@@ -271,6 +276,9 @@ class Preparacao:
     concursos: list[dict[str, Any]] = field(default_factory=list)
     factos: str = ""
     conjunto: list[str] = field(default_factory=list)
+    # Which path answered and why the Base path did (timeout, breaker_open, schema, not_ready, forced_off...)
+    caminho: str = "base"          # "qu" | "direta" | "base"
+    motivo: str = ""
 
 
 def _por_entidade(resultados: list[dict[str, Any]], limite: int) -> list[dict[str, Any]]:
@@ -320,6 +328,21 @@ def _melhor_por_entidade(resultados: list[dict[str, Any]]) -> dict[str, float]:
     return melhor
 
 
+def _procurar_em_vez_de_direta(plano: dict[str, Any]) -> bool:
+    """QU_RETRIEVE_ON_DIRECT: a clarification or off-topic plan the MODEL decided is searched like any
+    question. Never the rule gate's decisions (forbidden, injection, obvious off-topic), never `forbidden`,
+    and a clarification that needs context the user did not give (a pronoun, an ambiguous name) is asked."""
+    if not enabled("QU_RETRIEVE_ON_DIRECT"):
+        return False
+    if (plano.get("extractor") or {}).get("mode") == "gate":
+        return False
+    if plano["intent"] == "off_topic":
+        return True
+    if plano["intent"] == "clarification":
+        return (plano.get("clarify") or {}).get("kind") not in ("referent", "entity")
+    return False
+
+
 def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Preparacao | None:
     """QU_MODE=on: the plan drives retrieval and the answer. None = use the off path.
 
@@ -334,9 +357,14 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
     if plano is None:
         return None
     direta = qu.direct_answer(plano)
+    if direta is not None and _procurar_em_vez_de_direta(plano):
+        # searched like any question: the plan keeps its entities, but is answered as a lookup
+        plano = {**plano, "intent": "fact_lookup", "operation": plano.get("operation") or "lookup",
+                 "notes": [*plano.get("notes", []), "retrieved_instead_of_direct"]}
+        direta = None
     if direta is not None:
         qu.log(plano, pergunta, "on", (time.perf_counter() - inicio) * 1000)
-        return Preparacao(direta=direta)
+        return Preparacao(direta=direta, caminho="direta", motivo=plano["intent"])
     # The off path's keyword extraction, after the plan (both use the same small model: run together, one
     # of them waits and the planner's time limit is hit). Its short per-keyword searches find chunks that
     # mention an entity without being about it (a project naming a researcher).
@@ -357,6 +385,12 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
     fontes = tuple(f for f, ativo in ((CISUC, usa_cisuc), (CALLS, usa_calls)) if ativo)
 
     estruturado = qu.compile(plano, CALLS_ENABLED)
+    facto = estruturado.facts
+    if (enabled("QU_FACTS_ENTITY_MODE") and not usa_calls and estruturado.clauses
+            and all(c.mode in ("entity", "open") for c in estruturado.clauses)):
+        # QU_FACTS_ENTITY_MODE: a lookup of named entities is answered from their own chunks; the profile block
+        # in front of them only cost context precision (set answers keep their block: it IS the answer)
+        facto = ""
     documentos: list[dict[str, Any]] = []
     concursos: list[dict[str, Any]] = []
     if CISUC in fontes:
@@ -413,7 +447,7 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
         resultados_calls = pesquisar_varias(consultas, url=CALLS_API_URL, top_k=CALLS_TOP_K)
         concursos = intercalar_resultados(resultados_calls, CALLS_TOP_K, calls_key)
 
-    blocos = [estruturado.facts, qu.notes(plano), build_context(documentos, concursos, fontes)]
+    blocos = [facto, qu.notes(plano), build_context(documentos, concursos, fontes)]
     qu.log(plano, pergunta, "on", (time.perf_counter() - inicio) * 1000, estruturado)
     return Preparacao(
         contexto="\n\n".join(b for b in blocos if b),
@@ -421,20 +455,35 @@ def preparar_qu(pergunta: str, diagnostico: dict[str, Any] | None = None) -> Pre
         alvos=[e["id"] for e in plano.get("entities", [])],
         documentos=documentos,
         concursos=concursos,
-        factos=estruturado.facts,
+        factos=facto,
         conjunto=[i for c in estruturado.clauses if c.mode == "set" for i in c.ids],
+        caminho="qu",
     )
 
 
-def preparar(pergunta: str) -> Preparacao:
-    """Shared by /chat and /chat/avaliacao. Retrieval happens here, before any stream opens."""
-    if qu is not None and QU_SETTINGS.mode == "on" and qu.ready:
-        preparacao = preparar_qu(pergunta)
-        if preparacao is not None:
-            return preparacao
+def _registar_caminho(preparacao: Preparacao) -> Preparacao:
+    """One line per request: which path answered and, for the Base path, why (the fallbacks are otherwise silent)."""
+    print("[QU_PATH] " + json.dumps({"caminho": preparacao.caminho, "motivo": preparacao.motivo}), flush=True)
+    return preparacao
+
+
+def preparar(pergunta: str, forcar_base: bool = False) -> Preparacao:
+    """Shared by /chat and /chat/avaliacao. Retrieval happens here, before any stream opens.
+    `forcar_base` (request field qu="off") skips the query-understanding path for this request."""
+    motivo = "qu_off"
+    if forcar_base:
+        motivo = "forced_off"
+    elif qu is not None and QU_SETTINGS.mode == "on":
+        if qu.ready:
+            preparacao = preparar_qu(pergunta)
+            if preparacao is not None:
+                return _registar_caminho(preparacao)
+            motivo = plan_failure.get() or "plan_none"
+        else:
+            motivo = "not_ready"
     fontes, alvos, documentos, concursos = recuperar_contexto(pergunta)
-    return Preparacao(contexto=build_context(documentos, concursos, fontes), alvos=alvos,
-                      documentos=documentos, concursos=concursos)
+    return _registar_caminho(Preparacao(contexto=build_context(documentos, concursos, fontes), alvos=alvos,
+                                        documentos=documentos, concursos=concursos, caminho="base", motivo=motivo))
 
 
 def _gerador(temperatura: float | None) -> Any:
@@ -464,7 +513,7 @@ def chat_endpoint(request: ChatRequest) -> StreamingResponse:
     start_time = time.time()
     # Retrieve BEFORE opening the stream: a RAG failure then becomes a proper HTTP 502
     # instead of a 200 whose body is cut off mid-stream.
-    preparacao = preparar(request.pergunta)
+    preparacao = preparar(request.pergunta, request.qu == "off")
     return StreamingResponse(
         gerador_streaming(request.pergunta, preparacao, start_time),
         media_type="text/plain",
@@ -474,7 +523,7 @@ def chat_endpoint(request: ChatRequest) -> StreamingResponse:
 # Used by the RAGAS evaluation so contexts and answer come from one production run.
 @app.post("/chat/avaliacao", summary="Answer plus the exact contexts used (for evaluation).")
 def chat_avaliacao_endpoint(request: ChatRequest) -> dict[str, Any]:
-    preparacao = preparar(request.pergunta)
+    preparacao = preparar(request.pergunta, request.qu == "off")
     if preparacao.direta is not None:
         resposta = preparacao.direta
     else:
@@ -486,6 +535,10 @@ def chat_avaliacao_endpoint(request: ChatRequest) -> dict[str, Any]:
         "alvos": preparacao.alvos,
         "contexts": contexts,
         "response": resposta,
+        # which path answered and why the Base path did; whether the structured block is contexts[0]
+        "caminho": preparacao.caminho,
+        "motivo": preparacao.motivo,
+        "bloco_primeiro": bool(preparacao.factos),
     }
 
 # Same pipeline as /chat/avaliacao, plus a record of what every stage saw (raw SLM output, each
@@ -498,8 +551,11 @@ def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
     inicio = time.time()
     coleta: dict[str, Any] = {}
     preparacao = None
-    if qu is not None and QU_SETTINGS.mode == "on" and qu.ready:
+    if qu is not None and QU_SETTINGS.mode == "on" and qu.ready and request.qu != "off":
         preparacao = preparar_qu(request.pergunta, diagnostico=coleta)
+    caminho = preparacao.caminho if preparacao is not None else "base"
+    motivo = preparacao.motivo if preparacao is not None else (
+        "forced_off" if request.qu == "off" else plan_failure.get() or "qu_off")
     if preparacao is None or preparacao.direta is not None:
         if preparacao is None:
             coleta.clear()
@@ -525,7 +581,7 @@ def chat_diagnostico_endpoint(request: DiagnosticoRequest) -> dict[str, Any]:
         geracao_s = time.time() - geracao_start
     config = {"top_k": TOP_K, "modelo_slm": SLM_MODEL,
               "modelo_llm": LLM_MODEL, "temperatura": LLM_TEMPERATURE, "fontes": list(fontes),
-              "qu_mode": QU_SETTINGS.mode}
+              "qu_mode": QU_SETTINGS.mode, "caminho": caminho, "motivo": motivo}
     return diagnostics.montar_diagnostico(
         request.pergunta, coleta, documentos, resposta, geracao_s, time.time() - inicio, config, uso
     )

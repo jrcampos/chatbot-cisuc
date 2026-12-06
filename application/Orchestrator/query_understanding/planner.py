@@ -24,6 +24,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
 from datetime import date
 from typing import Any, Protocol
 
@@ -41,7 +42,12 @@ from .cues import (
 from .extractor import ExtractorError
 from .grounding import ground_entities
 from .linker import EntityLinker
+from .switches import enabled
 from .text import deobfuscate, detect_lang, normalize, sanitize_query
+
+# Why the last plan() of this request returned None (the Base path answered): a short machine-readable
+# reason for the orchestrator's path log. A ContextVar, not an attribute: requests run in worker threads.
+plan_failure: ContextVar[str] = ContextVar("qu_plan_failure", default="")
 
 CONF = {"high": 0.9, "medium": 0.7, "low": 0.5}
 # Constraints the structured compiler applies as filters; any other is reported to the answer model.
@@ -103,6 +109,7 @@ class Planner:
         """The plan of a message; None when the model is unavailable or its output is unusable (the
         orchestrator then answers with the Base path). A gate decision never depends on the model."""
         t0 = time.perf_counter()
+        plan_failure.set("")
         gate = policy_gate(raw_query, self.cfg)
         if gate == "off_topic" and isinstance(raw_query, str) and self._in_lexicon(raw_query):
             gate = "pass"          # a research field ("futebol robotico") is never off-topic: search
@@ -115,6 +122,7 @@ class Planner:
         except TypeError:
             q = ""
         if not q or self.extractor is None:
+            plan_failure.set("empty_query" if not q else "no_extractor")
             return None
         key = self._key(q)
         with self._lock:
@@ -129,13 +137,16 @@ class Planner:
             ext, meta = self.extractor.extract(q)
             plan = self.from_extraction(q, ext)
         except ExtractorError as exc:
-            print(f"[QU] model call failed: {exc.kind}", flush=True)
+            plan_failure.set(exc.kind)
+            print(f"[QU] model call failed: {exc.kind}" + (f" ({exc.detail})" if exc.detail else ""), flush=True)
             return None
         except Exception as exc:  # noqa: BLE001 - a planner bug must not take the request down
+            plan_failure.set("planner_error")
             print(f"[QU] plan failed: {type(exc).__name__}", flush=True)
             return None
         plan["extractor"] = {"mode": "llm", "model": self.extractor.model[:64],
                              "latency_ms": meta.get("latency_ms", 0.0),
+                             "prompt_tokens": meta.get("prompt_tokens"), "output_tokens": meta.get("output_tokens"),
                              "confidence": ext["confidence"], "ambiguity": ext["ambiguity"]}
         with self._lock:
             self._cache[key] = copy.deepcopy(plan)
@@ -171,6 +182,10 @@ class Planner:
         anchored = bool(groups) or has_domain_anchor(q, cfg)
         intent = ext["intent"]
         rule_clar = intent_matches(q, cfg).get("clarification", 0) > 0
+        # QU_REQUIRE_CUE: the model alone cannot decline or ask for a referent; a rule cue must agree
+        # (a pronoun/demonstrative that points outside the message, or a clarification rule)
+        require_cue = enabled("QU_REQUIRE_CUE")
+        referent_cue = rule_clar or bool(_REFERENT.search(f" {normalize(q)} ")) or _points_outside(q)
         if intent == "off_topic":
             if rule_clar:
                 intent = "clarification"           # greetings, "and then?", "?" -> ask, never decline
@@ -182,6 +197,9 @@ class Planner:
                 intent = "clarification"
                 ext = dict(ext, ambiguity="too_broad")
                 notes.append("off_topic_to_clarification")
+            elif require_cue:
+                intent = self._retrieval_intent(ext["operation"])
+                notes.append("off_topic_without_cue_retrieved")
             else:
                 return self._policy(q, "off_topic", notes)
         if unresolved:
@@ -194,10 +212,13 @@ class Planner:
             if groups or descriptors:
                 intent = self._retrieval_intent(ext["operation"])
                 notes.append("clarification_overridden_by_grounding")
+            elif require_cue and not referent_cue and len(self._content_tokens(q)) > 1:
+                intent = self._retrieval_intent(ext["operation"])
+                notes.append("clarification_without_cue_retrieved")
             else:
                 kind = {"missing_referent": "referent", "too_broad": "broad",
                         "ambiguous_name": "generic"}.get(ext["ambiguity"], "generic")
-        elif not groups and (ext["ambiguity"] == "missing_referent"
+        elif not groups and ((ext["ambiguity"] == "missing_referent" and (referent_cue or not require_cue))
                              or (rule_clar and _REFERENT.search(f" {normalize(q)} "))):
             kind = "referent"          # "E os projetos dele?": a pronoun with nothing to resolve it to
         elif not groups and not descriptors and _points_outside(q):
@@ -473,7 +494,7 @@ class Planner:
             ci = sq["intent"]
             text = sq["text"][: lim["max_subquery_chars"]]
             if ci == "off_topic":
-                if not has_domain_anchor(text, cfg):
+                if not has_domain_anchor(text, cfg) and not (enabled("QU_REQUIRE_CUE") and len(raw) == 1):
                     notes.append("declined_clause")
                     continue
                 ci = self._retrieval_intent(sq["operation"])

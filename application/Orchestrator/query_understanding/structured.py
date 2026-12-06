@@ -30,6 +30,7 @@ from datetime import date
 from typing import Any
 
 from .entity_store import EntityStore, estimate_tokens, type_of
+from .switches import enabled
 
 TOPIC_TO_TYPE = {"people": "person", "projects": "project", "publications": "publication", "groups": "group"}
 POPULATION_TO_TYPE = {"people": "person", "researchers": "person", "projects": "project",
@@ -274,6 +275,12 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
         operation in SET_OPERATIONS or bool(cross) or bool(person_relation)
         or (bool(areas) and target in ("person", "project", "group"))
         or (bool(criterion) and target in ("person", "project")))
+    # QU_ENTITY_PRECEDENCE: a linked entity of the asked-for type is looked up, not turned into a set over
+    # every entity of that type ("the objective of the Health Mining project": the area word 'health' is in
+    # the project's own name, and 'main objective' became a topic filter over all 394 projects).
+    if (enabled("QU_ENTITY_PRECEDENCE") and want_set and not cross and not person_relation
+            and operation not in SET_OPERATIONS and any(type_of(a) == target for a in anchors)):
+        want_set = False
 
     if want_set and target:
         ids: list[str] | None = None

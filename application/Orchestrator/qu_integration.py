@@ -31,7 +31,7 @@ from query_understanding.entity_store import EntityStore
 from query_understanding.extractor import OllamaExtractor
 from query_understanding.inventory import inventory_from_index
 from query_understanding.linker import EntityLinker
-from query_understanding.planner import Planner
+from query_understanding.planner import Planner, plan_failure
 from query_understanding.structured import Budget, StructuredPlan, compile_plan
 from query_understanding.text import normalize
 
@@ -86,7 +86,11 @@ class QueryUnderstanding:
     def build(self) -> None:
         r = requests.get(f"{self.s.rag_base_url}/entities", timeout=120)
         r.raise_for_status()
-        index = r.json()["index"]
+        self.build_from_index(r.json()["index"])
+
+    def build_from_index(self, index: dict[str, Any]) -> None:
+        """The linker, the entity store and the planner from an entity index. Also used offline, with the
+        index file, by tests/diagnostics/eval_planner.py: the same construction as in the service."""
         if not index.get("people"):
             raise RuntimeError("empty entity index from RAG")
         el = self.cfg["entity_linking"]
@@ -130,6 +134,7 @@ class QueryUnderstanding:
         try:
             return self.planner.plan(query)
         except Exception as exc:  # noqa: BLE001 - query understanding never takes the request down
+            plan_failure.set("planner_error")
             print(f"[QU] erro no planeamento: {type(exc).__name__}", flush=True)
             return None
 

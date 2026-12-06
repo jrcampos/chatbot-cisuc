@@ -112,7 +112,9 @@ def avaliar(item: dict[str, Any], qu: Any, por_chave: dict[tuple[str, str], gold
         operation=plano.get("operation"), entidades=[list(e) for e in ents], clausulas=clausulas,
         ouro_ligado=sum(any(corresponde(g, i, n) for i, _, n in ents) for g in ouro),
         ligadas_certas=sum(any(corresponde(g, i, n) for g in ouro) for i, _, n in ents),
-        modo_errado=len(ents) == 1 and any(c["modo"] == "set" and c["alvo"] == ents[0][1] for c in clausulas),
+        # one named entity whose ONLY clause is a set of its own type; a group question that also lists projects
+        # or people has other clauses (or another target), and a set is then the right answer
+        modo_errado=len(ents) == 1 and len(clausulas) == 1 and clausulas[0]["modo"] == "set" and clausulas[0]["alvo"] == ents[0][1],
         extractor={k: (plano.get("extractor") or {}).get(k) for k in ("mode", "latency_ms", "prompt_tokens", "output_tokens")},
     )
     return rec

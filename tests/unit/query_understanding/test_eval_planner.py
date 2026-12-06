@@ -71,6 +71,13 @@ def test_one_named_entity_compiled_to_a_set_of_its_type_is_the_wrong_mode(ouro):
     assert not ep.avaliar(item("Which projects has Henrique Madeira?"), outro_tipo, por_chave, entidades)["modo_errado"]
 
 
+def test_a_group_question_that_also_lists_another_type_is_not_the_wrong_mode(ouro):
+    entidades, por_chave = ouro
+    clausulas = [ClauseResult(mode="set", target="group"), ClauseResult(mode="set", target="project")]
+    qu = QU(plano(entidades=[("group:sse", "Software and Systems Engineering")]), clausulas)
+    assert not ep.avaliar(item("Which SSE group projects are European?"), qu, por_chave, entidades)["modo_errado"]
+
+
 def test_direct_and_fallback_records(ouro):
     entidades, por_chave = ouro
     direta = ep.avaliar(item("hello"), QU(plano("clarification")), por_chave, entidades)

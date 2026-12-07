@@ -43,6 +43,8 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from .switches import enabled
+
 MAX_RAW_BYTES = 8192
 MAX_DEPTH = 6
 
@@ -253,6 +255,16 @@ def _population(domain: str, cfg: dict[str, Any]) -> str:
     return "people"
 
 
+def relax_merged(obj: dict[str, Any]) -> None:
+    """QU_SCHEMA_RELAX: repairs, in place, the two cross-field errors seen in practice. No entity is removed, so
+    the clauses' indices keep pointing at the same entities."""
+    for e in obj["entities"]:
+        if e["type"] == "descriptor" and "criteria" not in e:
+            e["type"] = "unknown_name"
+    for c in obj["clauses"]:
+        c["entities"] = [j for j in c["entities"] if j < len(obj["entities"])]
+
+
 def validate_merged(obj: dict[str, Any]) -> None:
     """Cross-field rules the schema cannot express. Raises ValueError."""
     if obj["route"] == "none" and obj["gate"] == "proceed":
@@ -364,6 +376,8 @@ def parse_extraction(raw: Any, cfg: dict[str, Any]) -> dict[str, Any]:
     if errors:
         e = errors[0]
         raise ExtractionError(f"schema: {'/'.join(str(p) for p in e.path) or '<root>'}: {e.message[:160]}")
+    if enabled("QU_SCHEMA_RELAX"):
+        relax_merged(obj)
     try:
         validate_merged(obj)
     except ValueError as exc:

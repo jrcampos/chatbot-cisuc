@@ -2,9 +2,12 @@
 
 Every switch has the same two tests: OFF behaves exactly as before (the regression guard), ON changes
 only what it says it changes. Synthetic data, no models, no network."""
+import json
+
 import pytest
 
 from query_understanding.config import load_config
+from query_understanding.contract import ExtractionError, parse_extraction
 from query_understanding.entity_store import EntityStore
 from query_understanding.extractor import CircuitBreaker, ExtractorError, OllamaExtractor
 from query_understanding.planner import plan_failure
@@ -214,6 +217,34 @@ def test_a_schema_error_names_the_field_and_never_quotes_the_model():
         e.extract("q")
     assert exc.value.kind == "schema" and exc.value.detail.startswith("schema ")
     assert "SECRET" not in exc.value.detail
+
+
+# ------------------------------------------------------------------ QU_SCHEMA_RELAX (contract)
+BROKEN_Q = "Which groups work on machine learning?"
+
+
+def saida_partida():
+    """A model output with both cross-field errors: a descriptor without criteria, a clause index out of range."""
+    return json.dumps({
+        "gate": "proceed", "route": "information_retrieval", "domain": "groups", "other_domains": [],
+        "operation": "list", "topics": [], "constraints": {}, "retrieval": [], "combine": "separate",
+        "ambiguity": "none", "confidence": "high",
+        "entities": [{"value": "machine learning", "type": "descriptor", "role": "subject"}],
+        "clauses": [{"text": BROKEN_Q, "route": "information_retrieval", "operation": "list", "domain": "groups",
+                     "entities": [0, 1]}]})
+
+
+def test_a_broken_cross_field_rule_fails_the_whole_output_by_default():
+    with pytest.raises(ExtractionError):
+        parse_extraction(saida_partida(), load_config())
+
+
+def test_schema_relax_keeps_the_rest_of_the_plan(monkeypatch):
+    monkeypatch.setenv("QU_SCHEMA_RELAX", "true")
+    saida = parse_extraction(saida_partida(), load_config())
+    assert [e["type"] for e in saida["entities"]] == ["unknown_name"]
+    assert saida["sub_queries"][0]["entities"] == [0]
+    assert make_planner(FakeExtractor({BROKEN_Q: saida})).plan(BROKEN_Q) is not None
 
 
 # ------------------------------------------------------------------ path / reason / tokens (always on)

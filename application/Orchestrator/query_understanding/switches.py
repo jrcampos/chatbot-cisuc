@@ -13,6 +13,9 @@ QU_ENTITY_PRECEDENCE         a linked entity of the asked-for type is looked up,
 QU_FACTS_ENTITY_MODE         no "Structured profile" block when every clause is an entity lookup
 QU_BREAKER_TRANSPORT_ONLY    only transport errors (timeout, connection, HTTP) open the circuit breaker,
                              and after the cool-down one probe request decides if it closes
+QU_SCHEMA_RELAX              a model output with a descriptor without criteria (it becomes an
+                             unknown_name) or a clause pointing at a missing entity (the index is
+                             dropped) keeps the rest of the plan instead of failing as a whole
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ SWITCHES = (
     "QU_ENTITY_PRECEDENCE",
     "QU_FACTS_ENTITY_MODE",
     "QU_BREAKER_TRANSPORT_ONLY",
+    "QU_SCHEMA_RELAX",
 )
 
 

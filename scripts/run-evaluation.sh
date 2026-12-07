@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-USAGE="Usage: $0 <extract|generate|validate|evaluate>... [-- arguments for a single stage]"
+USAGE="Usage: $0 <extract|generate|validate|evaluate|correctness>... [-- arguments for a single stage]"
 
 STAGES=()
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    extract|generate|validate|evaluate)
+    extract|generate|validate|evaluate|correctness)
       STAGES+=("$1")
       shift
       ;;
@@ -69,6 +69,15 @@ for STAGE in "${STAGES[@]}"; do
       ;;
     evaluate)
       python3 tests/rag_ravluator.py "${EXTRA_ARGS[@]}"
+      ;;
+    correctness)
+      # Is each answer right? Judges the phase 2 dataset, or the files given after -- (the first is the baseline).
+      if [[ ${#EXTRA_ARGS[@]} -eq 0 ]]; then
+        python3 tests/judge_correctness.py --out "$CORRECTNESS_OUT_DIR" \
+          "${RAGAS_TEST_DATASET_FILE:-tests/qa_generation/output/ragas_test_dataset.json}"
+      else
+        python3 tests/judge_correctness.py --out "$CORRECTNESS_OUT_DIR" "${EXTRA_ARGS[@]}"
+      fi
       ;;
   esac
 done

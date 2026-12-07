@@ -38,9 +38,9 @@ done
 
 PIPELINE_INICIO=$SECONDS
 
-run_phase "1/4 Preprocessing (containers, ingestao, enriquecimento, embeddings, finalizacao)" ./scripts/run-full-processing.sh
+run_phase "1/5Preprocessing (containers, ingestao, enriquecimento, embeddings, finalizacao)" ./scripts/run-full-processing.sh
 
-run_phase "2/4 Aplicacao (build + up)" ./scripts/run-application.sh up-build application/docker-compose.nginx.yaml
+run_phase "2/5Aplicacao (build + up)" ./scripts/run-application.sh up-build application/docker-compose.nginx.yaml
 
 set -a
 source config/chatbot-common.env
@@ -62,9 +62,12 @@ PHASE_NAMES+=("Espera pelo Orchestrator ficar pronto")
 PHASE_SECS+=("$ESPERA_DUR")
 echo "Orchestrator pronto (esperou $(fmt_dur "$ESPERA_DUR"), $TENTATIVAS tentativas)."
 
-run_phase "3/4 Recolha das respostas do Ollama (fase 2)" uv run ./scripts/run-evaluation.sh evaluate -- --fase 2
+run_phase "3/5Recolha das respostas do Ollama (fase 2)" uv run ./scripts/run-evaluation.sh evaluate -- --fase 2
 
-run_phase "4/4 Avaliacao do juiz RAGAS (fase 3)" uv run ./scripts/run-evaluation.sh evaluate -- --fase 3
+run_phase "4/5 Avaliacao do juiz RAGAS (fase 3)" uv run ./scripts/run-evaluation.sh evaluate -- --fase 3
+
+run_phase "5/5 Correcao das respostas (juiz contra a referencia)" bash -c \
+  'uv run ./scripts/run-evaluation.sh correctness || echo "AVISO: a correcao nao correu (ver o erro acima); os resultados do RAGAS estao guardados."'
 
 PIPELINE_DUR=$((SECONDS - PIPELINE_INICIO))
 
@@ -77,4 +80,5 @@ echo "  ------------------------------------------------------------"
 printf '  %-55s %s\n' "Total" "$(fmt_dur "$PIPELINE_DUR")"
 echo
 echo "Resultados em tests/qa_generation/output/ragas_evaluation_results.csv"
+echo "Correcao das respostas em tests/qa_generation/output/correctness/correctness.md"
 echo "Log completo em: $LOG_FILE"

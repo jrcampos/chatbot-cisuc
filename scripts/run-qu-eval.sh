@@ -4,13 +4,15 @@
 # (calls source off, plan model call with a generous timeout) over the dev split of the ground truth, so the
 # judge sees the questions the planner was tuned on and nothing else is tuned on the test split.
 #
-# Usage: ./scripts/run-qu-eval.sh [plan|generate|judge|report|all]     (default: all)
+# Usage: ./scripts/run-qu-eval.sh [plan|generate|judge|report|correctness|all]     (default: all)
 #   plan      print the configurations, what already exists and a time estimate (only creates the output folder)
 #   generate  phase 2, per configuration: its own stack, every question of the split through /chat/avaliacao,
 #             the orchestrator log kept, and a summary of the paths taken (paths.txt)
 #   judge     phase 3, per configuration: the Ragas judge on that dataset (hours; no stack needed)
 #   report    compare the configurations' CSVs (tests/compare_ragas.py) into OUT/compare_ragas.md
-#   all       generate, then judge, then report
+#   correctness  is each answer right? (tests/judge_correctness.py over the datasets; the first configuration is the
+#             baseline; no phase 3 needed; Ollama only) into OUT/correctness/correctness.md
+#   all       generate, then judge, then report, then correctness
 #
 # Everything is configured in config/evaluation.env (QU_EVAL_*); a QU_EVAL_* value given on the command line wins,
 # e.g.  QU_EVAL_CONFIGS="base cue" ./scripts/run-qu-eval.sh generate
@@ -22,11 +24,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODE="${1:-all}"
-case "$MODE" in plan|generate|judge|report|all) ;; *) echo "Usage: $0 [plan|generate|judge|report|all]" >&2; exit 1 ;; esac
+case "$MODE" in plan|generate|judge|report|correctness|all) ;; *) echo "Usage: $0 [plan|generate|judge|report|correctness|all]" >&2; exit 1 ;; esac
 
 PROJECT="cisuc-queval"
 TAG="queval"
-ALLOWED='^(QU_MODE|QU_TIMEOUT_S|QU_RETRIEVE_ON_DIRECT|QU_REQUIRE_CUE|QU_ENTITY_PRECEDENCE|QU_FACTS_ENTITY_MODE|QU_BREAKER_TRANSPORT_ONLY|QU_SCHEMA_RELAX|QU_FACTS_SKIP_EMPTY|QU_INTERSECT)=[A-Za-z0-9.]+$'
+SWITCHES="QU_RETRIEVE_ON_DIRECT QU_REQUIRE_CUE QU_ENTITY_PRECEDENCE QU_FACTS_ENTITY_MODE QU_BREAKER_TRANSPORT_ONLY QU_SCHEMA_RELAX QU_FACTS_SKIP_EMPTY QU_INTERSECT"
+ALLOWED="^(QU_MODE|QU_TIMEOUT_S|${SWITCHES// /|})=[A-Za-z0-9.]+\$"
 
 log() { echo "[$(date '+%F %T')] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -104,7 +107,7 @@ if [[ "$MODE" == "generate" || "$MODE" == "all" ]]; then
   for tool in docker curl python3 git; do command -v "$tool" > /dev/null || die "$tool not found"; done
   for f in secrets/chatbot-common.env secrets/chatbot.env; do [[ -f "$f" ]] || die "$f is missing (see secrets/README.md)"; done
 fi
-if [[ "$MODE" != "report" ]]; then
+if [[ "$MODE" != "report" && "$MODE" != "correctness" ]]; then
   [[ -f "$GT" ]] || die "ground truth $GT not found (not versioned: copy it there)"
 fi
 
@@ -135,6 +138,11 @@ start_stack() { # <configuration>
     [[ "$a" == "QU_MODE=off" ]] && qu_on="false"
   done < <(config_env "$c")
   [[ "$has_timeout" == "true" ]] || assignments+=("QU_TIMEOUT_S=$QU_TIMEOUT")
+  # config/chatbot.env turns some switches on: a configuration means only what it names, so the others are off.
+  local s
+  for s in $SWITCHES; do
+    [[ " ${assignments[*]} " == *" $s="* ]] || assignments+=("$s=false")
+  done
   {
     echo "services:"
     echo "  gui:"
@@ -269,10 +277,22 @@ report() {
   log "report: $OUT/compare_ragas.md"
 }
 
+# ---- correctness -----------------------------------------------------------------------------------
+correctness() {
+  local datasets=()
+  for c in $CONFIGS; do
+    [[ -s "$OUT/$c/$DATASET_NAME" ]] && datasets+=("$OUT/$c/$DATASET_NAME")
+  done
+  (( ${#datasets[@]} >= 1 )) || die "correctness needs at least one dataset; run '$0 generate' first"
+  ( load_env; PYTHONUNBUFFERED=1 python3 tests/judge_correctness.py --out "$OUT/correctness" "${datasets[@]}" )
+  log "correctness: $OUT/correctness/correctness.md"
+}
+
 case "$MODE" in
   generate) generate ;;
   judge) judge ;;
   report) report ;;
-  all) generate; judge; report ;;
+  correctness) correctness ;;
+  all) generate; judge; report; correctness ;;
 esac
 log "QU EVAL ($MODE) COMPLETE. Folder: $OUT"

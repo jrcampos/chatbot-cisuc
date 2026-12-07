@@ -61,6 +61,28 @@ Stages: `extract` (`extract_corpus.py`), `generate`
 `evaluate` (`tests/rag_ravluator.py`, which asks interactively which of its
 phases to run).
 
+### Answer correctness
+
+The four Ragas metrics do not say whether an answer is right. The stage
+`correctness` (`tests/judge_correctness.py`) asks `MODEL_EVALUATOR` to grade
+each answer against the ground-truth answer as `certa` (right), `parcial`
+(partly right) or `errada` (wrong), without telling it which run the answer
+came from. It needs only the phase 2 dataset (not phase 3), runs on Ollama only
+and is not a billed stage.
+
+```bash
+./scripts/run-evaluation.sh correctness                      # the last phase 2 dataset
+./scripts/run-evaluation.sh correctness -- a/run.json b/run.json   # compare; the first is the baseline
+```
+
+Each run is named after the folder of its file (a phase 2 dataset or a Ragas
+results CSV). Output, in `CORRECTNESS_OUT_DIR` (`config/evaluation.env`):
+`correctness.md` (counts per topic and, with several runs, questions that
+became right or stopped being right, with the exact McNemar test),
+`correctness.csv` (one verdict and reason per answer), `verdicts.json` (cache:
+an interrupted run resumes) and `model.txt` (the judge of that cache).
+Check a sample of the verdicts by hand before citing the numbers.
+
 ## Prerequisites
 
 - A local ChromaDB running and reachable at `CHROMA_ANALYSIS_URL`,

@@ -1,13 +1,16 @@
 """
 Is each answer RIGHT? The four Ragas metrics do not say it. The judge model compares every answer with the
-reference answer and returns certa / parcial / errada, over result CSVs that already exist (nothing is generated
-again). The first CSV is the baseline: for the others, questions that became right / stopped being right are
-counted and tested with the exact McNemar test.
+reference answer and returns certa / parcial / errada, over answers that already exist (nothing is generated
+again). With several runs the first is the baseline: for the others, questions that became right / stopped being
+right are counted and tested with the exact McNemar test.
 
-Usage:  OLLAMA_URL=... MODEL_EVALUATOR=... python3 tests/judge_correctness.py --out DIR BASE.csv RUN.csv [...]
-A run is a results CSV or a generation dataset (ragas_test_dataset.json), named after its folder. Writes DIR/correctness.csv and DIR/correctness.md. Verdicts are cached
-in DIR/verdicts.json (same question, reference and answer = same verdict), so an interrupted run resumes.
-The judge never sees which run an answer came from. Check a sample of the verdicts by hand before citing them.
+Usage:  ./scripts/run-evaluation.sh correctness [-- BASE RUN ...]    or    ./scripts/run-qu-eval.sh correctness
+        OLLAMA_URL=... MODEL_EVALUATOR=... python3 tests/judge_correctness.py --out DIR RUN [RUN ...]
+A run is a Ragas results CSV or a generation dataset (ragas_test_dataset.json), named after its folder. Writes
+DIR/correctness.csv and DIR/correctness.md. Verdicts are cached in DIR/verdicts.json (same question, reference and
+answer = same verdict), so an interrupted run resumes; DIR/model.txt keeps the judge model of that cache.
+Ollama only. The judge never sees which run an answer came from. Check a sample of the verdicts by hand before
+citing them.
 """
 
 from __future__ import annotations
@@ -109,6 +112,8 @@ def resumir(linhas: list[dict[str, str]]) -> str:
             c = Counter(l["veredito"] for l in linhas if l["corrida"] == nome and t in ("TODAS", l["topico"]))
             celulas.append(" / ".join(str(c[v]) for v in VEREDITOS))
         texto.append(f"| {t} | " + " | ".join(celulas) + " |")
+    if len(nomes) == 1:
+        return "\n".join(texto) + "\n"
     certa = {(l["corrida"], l["pergunta"]): l["veredito"] == "certa" for l in linhas}
     texto += ["", f"## Emparelhado contra `{nomes[0]}`", "",
               "| Corrida | Tópico | Deixou de estar certa | Passou a certa | p (McNemar) |", "|---|---|---|---|---|"]
@@ -127,9 +132,18 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("csvs", nargs="+", type=Path)
     args = ap.parse_args(argv)
+    if os.environ.get("LLM_PROVIDER", "ollama").strip().lower() != "ollama":
+        sys.exit("the correctness judge only runs on Ollama (LLM_PROVIDER=ollama)")
     csv.field_size_limit(10**8)
     corridas = {p.parent.name or p.stem: ler(p) for p in args.csvs}
+    if len(corridas) != len(args.csvs):
+        sys.exit("each run needs its own folder: a run is named after the folder of its file")
     args.out.mkdir(parents=True, exist_ok=True)
+    modelo, marca = os.environ["MODEL_EVALUATOR"], args.out / "model.txt"
+    if marca.exists() and marca.read_text(encoding="utf-8").strip() != modelo:
+        sys.exit(f"{args.out} holds verdicts of another judge model ({marca.read_text(encoding='utf-8').strip()}); "
+                 "use another --out")
+    marca.write_text(modelo + "\n", encoding="utf-8")
     ficheiro = args.out / "verdicts.json"
     cache = json.loads(ficheiro.read_text(encoding="utf-8")) if ficheiro.exists() else {}
     linhas = avaliar(corridas, julgar, cache,

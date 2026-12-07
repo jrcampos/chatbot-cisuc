@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import judge_correctness as jc  # noqa: E402
 
@@ -25,6 +27,26 @@ def test_a_generation_dataset_is_read_like_the_csv_and_failed_requests_are_left_
         {"question": "q1", "answer": "a", "ground_truth": "r", "topico": "A", "erro": None},
         {"question": "q2", "answer": "", "ground_truth": "r", "topico": "A", "erro": "timeout"}]), encoding="utf-8")
     assert jc.ler(ficheiro) == [{"user_input": "q1", "reference": "r", "response": "a", "topico": "A"}]
+
+
+def test_one_run_alone_is_judged_and_a_cache_of_another_model_or_provider_is_refused(tmp_path, monkeypatch):
+    corrida = tmp_path / "novo"
+    corrida.mkdir()
+    (corrida / "d.json").write_text(json.dumps(
+        [{"question": "q1", "answer": "a", "ground_truth": "r", "topico": "A", "erro": None}]), encoding="utf-8")
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("MODEL_EVALUATOR", "juiz-1")
+    monkeypatch.setattr(jc, "julgar", lambda *_: {"veredito": "certa", "motivo": ""})
+    argv = ["--out", str(tmp_path / "out"), str(corrida / "d.json")]
+    assert jc.main(argv) == 0
+    texto = (tmp_path / "out" / "correctness.md").read_text(encoding="utf-8")
+    assert "| TODAS | 1 / 0 / 0 |" in texto and "McNemar" not in texto
+    monkeypatch.setenv("MODEL_EVALUATOR", "juiz-2")
+    with pytest.raises(SystemExit, match="another judge model"):
+        jc.main(argv)
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    with pytest.raises(SystemExit, match="Ollama"):
+        jc.main(argv)
 
 
 def test_identical_answers_are_judged_once_and_the_pairs_are_counted():

@@ -2,6 +2,7 @@
 
 Every switch has the same two tests: OFF behaves exactly as before (the regression guard), ON changes
 only what it says it changes. Synthetic data, no models, no network."""
+import copy
 import json
 
 import pytest
@@ -11,7 +12,7 @@ from query_understanding.contract import ExtractionError, parse_extraction
 from query_understanding.entity_store import EntityStore
 from query_understanding.extractor import CircuitBreaker, ExtractorError, OllamaExtractor
 from query_understanding.planner import plan_failure
-from query_understanding.structured import compile_plan
+from query_understanding.structured import ClauseResult, StructuredPlan, compile_plan
 from query_understanding.switches import SWITCHES, enabled
 
 from .fixtures import FakeExtractor, ent, ext, make_planner
@@ -245,6 +246,47 @@ def test_schema_relax_keeps_the_rest_of_the_plan(monkeypatch):
     assert [e["type"] for e in saida["entities"]] == ["unknown_name"]
     assert saida["sub_queries"][0]["entities"] == [0]
     assert make_planner(FakeExtractor({BROKEN_Q: saida})).plan(BROKEN_Q) is not None
+
+
+# ------------------------------------------------------------------ QU_FACTS_SKIP_EMPTY (structured)
+def test_an_empty_set_block_is_shown_by_default_and_skipped_with_the_switch(monkeypatch):
+    plano = StructuredPlan([
+        ClauseResult(mode="set", facts="0 projects"),
+        ClauseResult(mode="set", ids=["person:1"], facts="1 researcher"),
+        ClauseResult(mode="set", facts="counts by group", notes=["breakdown:SSE 3"])])
+    assert plano.facts == "0 projects\n\n1 researcher\n\ncounts by group"
+    monkeypatch.setenv("QU_FACTS_SKIP_EMPTY", "true")
+    assert plano.facts == "1 researcher\n\ncounts by group"
+
+
+# ------------------------------------------------------------------ QU_INTERSECT (structured)
+BOTH = "Which researcher of the Information Systems group, led by Ana Silva, participates in the Health Mining project?"
+
+
+def shared_store():
+    """Group IS has persons 1, 2, 3; project 20 has persons 1 and 2. Person 1 is the one the question names."""
+    index = copy.deepcopy(INDEX)
+    for i in (2, 3):
+        index["people"][f"person:{i}"] = dict(index["people"]["person:1"], id=f"person:{i}", name=f"Person {i}")
+    index["groups"]["group:is"]["members"] = ["person:1", "person:2", "person:3"]
+    index["projects"]["project:20"]["members"] = ["person:1", "person:2"]
+    return EntityStore(index, TAXONOMY)
+
+
+def test_a_group_and_a_project_give_the_shared_members_with_intersect(monkeypatch):
+    plan = plan_for(BOTH, "lookup", ["group:is", "person:1", "project:20"], topics=("people",))
+    before = compile_plan(plan, shared_store()).clauses[0].ids
+    assert before != ["person:2"]
+    monkeypatch.setenv("QU_INTERSECT", "true")
+    clause = compile_plan(plan, shared_store()).clauses[0]
+    assert (clause.mode, clause.ids, clause.exact) == ("set", ["person:2"], True)
+
+
+def test_intersect_needs_two_different_types(monkeypatch):
+    plan = plan_for("List the projects of Ana Silva", "list", ["person:1"])
+    before = compile_plan(plan, STORE).clauses[0].ids
+    monkeypatch.setenv("QU_INTERSECT", "true")
+    assert compile_plan(plan, STORE).clauses[0].ids == before
 
 
 # ------------------------------------------------------------------ path / reason / tokens (always on)

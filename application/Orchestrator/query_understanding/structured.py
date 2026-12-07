@@ -197,7 +197,11 @@ class StructuredPlan:
 
     @property
     def facts(self) -> str:
-        return "\n\n".join(c.facts for c in self.clauses if c.facts)
+        # QU_FACTS_SKIP_EMPTY: a set with no rows says nothing reliable ("no entry in the index" is not "it does
+        # not exist"), so it is neither shown to the generator nor counted as a context
+        skip = enabled("QU_FACTS_SKIP_EMPTY")
+        return "\n\n".join(c.facts for c in self.clauses if c.facts and not (
+            skip and c.mode == "set" and not c.ids and not any(n.startswith("breakdown:") for n in c.notes)))
 
     @property
     def queries(self) -> list[SubQuery]:
@@ -243,6 +247,20 @@ def _years(plan: dict[str, Any]) -> tuple[int | None, int | None]:
     return c.get("year_from"), c.get("year_to")
 
 
+def _intersection(target: str | None, anchors: list[str], words: set[str],
+                  store: EntityStore) -> tuple[list[str], list[str]] | None:
+    """QU_INTERSECT: asked for people with a group AND a project linked, answer with those in both. A person named
+    alongside them only describes ("the group led by X") and is left out. Returns (ids, entities used), or None to
+    keep the usual compilation (also when the intersection is empty: it never produces a "0 results" block)."""
+    linked = [a for a in anchors if type_of(a) in ("group", "project")]
+    if target != "person" or len({type_of(a) for a in linked}) < 2:
+        return None
+    if words & LEADER_WORDS and not any(type_of(a) == "person" for a in anchors):
+        return None                                    # "who leads ...": a leader question, not a membership one
+    ids = sorted(set.intersection(*(set(store.follow([a], target)) for a in linked)) - set(anchors))
+    return (ids, linked) if ids else None
+
+
 def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntityStore, budget: Budget) -> ClauseResult:
     text = clause.get("text") or plan.get("query", "")
     target = _target(clause, plan)
@@ -256,6 +274,12 @@ def compile_clause(clause: dict[str, Any], plan: dict[str, Any], store: EntitySt
 
     if anchors and "calls" in (clause.get("topics") or plan.get("topics") or []):
         return _render_entities(text, anchors, None, store, budget)
+    if enabled("QU_INTERSECT"):
+        shared = _intersection(target, anchors, words, store)
+        if shared:
+            ids, linked = shared
+            return _render_set(text, target, ids, ["both in " + " and ".join(store.name(a) for a in linked)],
+                               True, [], store, budget, anchors)
     cross = [a for a in anchors if target and type_of(a) != target]
     person_relation = None
     if target == "person" and any(type_of(a) == "person" for a in anchors):

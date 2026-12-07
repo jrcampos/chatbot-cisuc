@@ -16,6 +16,9 @@ QU_BREAKER_TRANSPORT_ONLY    only transport errors (timeout, connection, HTTP) o
 QU_SCHEMA_RELAX              a model output with a descriptor without criteria (it becomes an
                              unknown_name) or a clause pointing at a missing entity (the index is
                              dropped) keeps the rest of the plan instead of failing as a whole
+QU_FACTS_SKIP_EMPTY          a set with no rows produces no facts block (the answer rests on the passages)
+QU_INTERSECT                 asked for people with a group and a project linked, the people in both are listed,
+                             instead of their union or a text filter
 """
 from __future__ import annotations
 
@@ -28,6 +31,8 @@ SWITCHES = (
     "QU_FACTS_ENTITY_MODE",
     "QU_BREAKER_TRANSPORT_ONLY",
     "QU_SCHEMA_RELAX",
+    "QU_FACTS_SKIP_EMPTY",
+    "QU_INTERSECT",
 )
 
 

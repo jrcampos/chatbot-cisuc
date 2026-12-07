@@ -177,6 +177,8 @@ services:
       QU_FACTS_ENTITY_MODE: ${QU_FACTS_ENTITY_MODE:-false}
       QU_BREAKER_TRANSPORT_ONLY: ${QU_BREAKER_TRANSPORT_ONLY:-false}
       QU_SCHEMA_RELAX: ${QU_SCHEMA_RELAX:-false}
+      QU_FACTS_SKIP_EMPTY: ${QU_FACTS_SKIP_EMPTY:-false}
+      QU_INTERSECT: ${QU_INTERSECT:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY must be defined}
       OLLAMA_URL: ${OLLAMA_URL:?OLLAMA_URL must be defined}
     ports:

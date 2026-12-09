@@ -126,15 +126,24 @@ DESCRICAO = {"atual": "orquestrador atual", "plano": "round-robin simples (a per
              "max2": "ordem atual, no máx. 2 chunks por entidade", "max3": "ordem atual, no máx. 3 chunks por entidade"}
 # (rule, K) pairs of the report; K = 15 is the real context size, the others show what more room would buy.
 CASOS = [(nome, 15) for nome in REGRAS] + [(n, k) for n in ("atual", "max2") for k in (20, 25, 30)]
+# The same rules with each query's list ordered by the CE+RRF fusion (1/(60+rank_ce) + 1/(60+rank_rrf)).
+CASOS += [(f"{n}_fusao", k) for n in ("atual", "max2") for k in (15, 22, 30)]
+DESCRICAO.update({f"{n}_fusao": f"{DESCRICAO[n]}, listas por fusão CE+RRF" for n in ("atual", "max2")})
 
 
 # ---------------------------------------------------------------- per question
 
-def listas_da_pergunta(diag: dict[str, Any], k: int) -> tuple[list[list[str]], dict[str, float]]:
-    """Per query: chunk ids by cross-encoder rank (top k of the recorded pool); plus each chunk's best logit."""
+def listas_da_pergunta(diag: dict[str, Any], k: int, fusao: bool = False) -> tuple[list[list[str]], dict[str, float]]:
+    """Per query: chunk ids by cross-encoder rank (top k of the recorded pool); plus each chunk's best logit.
+    fusao=True orders each query's pool by 1/(60+rank_ce) + 1/(60+rank_rrf) instead (a chunk missing from the RRF list
+    gets the rank after its last)."""
     listas, scores = [], {}
     for c in diag["consultas"]:
         ordenado = sorted(c["trace"]["rerank"], key=lambda e: e["rank_ce"])
+        if fusao:
+            rrf = {e["id"]: e["rank"] for e in c["trace"].get("rrf", [])}
+            fim = len(rrf) + 1
+            ordenado = sorted(ordenado, key=lambda e: -(1 / (60 + e["rank_ce"]) + 1 / (60 + rrf.get(e["id"], fim))))
         listas.append([e["id"] for e in ordenado[:k]])
         for e in ordenado:
             scores[e["id"]] = max(scores.get(e["id"], float("-inf")), e["score_ce"])
@@ -155,10 +164,11 @@ def avaliar(rec: dict[str, Any], golds: list[dict[str, str]], por_chave: dict, n
     """Which gold entities the rule's k chunks hold, and how clean the context is."""
     diag = rec["diagnostico"]
     refs = at.refs_da_pergunta(diag)
-    listas, scores = listas_da_pergunta(diag, max(k, TOP_K_REAL))
+    fusao = nome.endswith("_fusao")
+    listas, scores = listas_da_pergunta(diag, max(k, TOP_K_REAL), fusao)
     if k <= TOP_K_REAL:  # the real run only had each query's top 15
         listas = [lista[:TOP_K_REAL] for lista in listas]
-    ids = REGRAS[nome](listas, scores, k, {i: chave_entidade(ref) for i, ref in refs.items()})
+    ids = REGRAS[nome.removesuffix("_fusao")](listas, scores, k, {i: chave_entidade(ref) for i, ref in refs.items()})
     ents = [(g, por_chave[(g["tipo"], g["nome"])]) for g in golds]
     achadas = [any(at.chunk_ok(e, refs[i], "estrito") for i in ids) for _, e in ents]
     nos5 = [any(at.chunk_ok(e, refs[i], "estrito") for i in ids[:5]) for _, e in ents]

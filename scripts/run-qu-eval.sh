@@ -29,7 +29,7 @@ case "$MODE" in plan|generate|judge|report|correctness|all) ;; *) echo "Usage: $
 PROJECT="cisuc-queval"
 TAG="queval"
 SWITCHES="QU_RETRIEVE_ON_DIRECT QU_REQUIRE_CUE QU_ENTITY_PRECEDENCE QU_FACTS_ENTITY_MODE QU_BREAKER_TRANSPORT_ONLY QU_SCHEMA_RELAX QU_FACTS_SKIP_EMPTY QU_INTERSECT"
-ALLOWED="^(QU_MODE|QU_TIMEOUT_S|${SWITCHES// /|})=[A-Za-z0-9.]+\$"
+ALLOWED="^(QU_MODE|QU_TIMEOUT_S|RAG_TOP_K|${SWITCHES// /|})=[A-Za-z0-9.]+\$"
 
 log() { echo "[$(date '+%F %T')] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -71,7 +71,7 @@ config_env() { # <name> -> its assignments, one per line
   [[ "$value" != "__UNDEFINED__" ]] || die "configuration '$1' has no QU_EVAL_ENV_$1 in config/evaluation.env"
   local a
   for a in $value; do
-    [[ "$a" =~ $ALLOWED ]] || die "configuration '$1': '$a' is not allowed (QU_MODE, QU_TIMEOUT_S and the QU_* switches, plain values)"
+    [[ "$a" =~ $ALLOWED ]] || die "configuration '$1': '$a' is not allowed (QU_MODE, QU_TIMEOUT_S, RAG_TOP_K and the QU_* switches, plain values)"
     echo "$a"
   done
 }

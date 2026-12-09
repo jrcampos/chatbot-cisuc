@@ -29,7 +29,7 @@ case "$MODE" in plan|generate|judge|report|correctness|all) ;; *) echo "Usage: $
 PROJECT="cisuc-queval"
 TAG="queval"
 SWITCHES="QU_RETRIEVE_ON_DIRECT QU_REQUIRE_CUE QU_ENTITY_PRECEDENCE QU_FACTS_ENTITY_MODE QU_BREAKER_TRANSPORT_ONLY QU_SCHEMA_RELAX QU_FACTS_SKIP_EMPTY QU_INTERSECT"
-ALLOWED="^(QU_MODE|QU_TIMEOUT_S|RAG_TOP_K|${SWITCHES// /|})=[A-Za-z0-9.]+\$"
+ALLOWED="^(QU_MODE|QU_TIMEOUT_S|RAG_TOP_K|RAG_FUSION|${SWITCHES// /|})=[A-Za-z0-9._]+\$"
 
 log() { echo "[$(date '+%F %T')] $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -143,8 +143,13 @@ start_stack() { # <configuration>
   for s in $SWITCHES; do
     [[ " ${assignments[*]} " == *" $s="* ]] || assignments+=("$s=false")
   done
+  # RAG_FUSION belongs to the RAG service, not the orchestrator; a configuration that does not name it runs with off.
+  [[ " ${assignments[*]} " == *" RAG_FUSION="* ]] || assignments+=("RAG_FUSION=off")
   {
     echo "services:"
+    echo "  rag_cisuc:"
+    echo "    environment:"
+    for a in "${assignments[@]}"; do [[ "${a%%=*}" == RAG_FUSION ]] && echo "      RAG_FUSION: \"${a#*=}\""; done
     echo "  gui:"
     echo "    profiles: [\"disabled\"]   # not needed for the evaluation, and avoids clashing with a running GUI"
     echo "  calls_ingest:"
@@ -152,7 +157,7 @@ start_stack() { # <configuration>
     echo "  orchestrator:"
     echo "    environment:"
     echo "      CALLS_SOURCE: \"off\""
-    for a in "${assignments[@]}"; do echo "      ${a%%=*}: \"${a#*=}\""; done
+    for a in "${assignments[@]}"; do [[ "${a%%=*}" == RAG_FUSION ]] || echo "      ${a%%=*}: \"${a#*=}\""; done
   } > "$override"
   # Always up-build: plain "up" runs "compose up --pull always", which tries to pull the locally built images from a registry.
   log "starting stack (project $PROJECT, configuration $c: ${assignments[*]}, up-build)"
@@ -173,8 +178,10 @@ start_stack() { # <configuration>
 
   # Guard: the stack must really run the configuration it claims to (a wrong override would silently void the run).
   [[ "$(container_env orchestrator CALLS_SOURCE)" == "off" ]] || die "CALLS_SOURCE is not off in the orchestrator container"
+  local svc
   for a in "${assignments[@]}"; do
-    [[ "$(container_env orchestrator "${a%%=*}")" == "${a#*=}" ]] || die "${a%%=*} is not ${a#*=} in the orchestrator container"
+    svc="orchestrator"; [[ "${a%%=*}" == RAG_FUSION ]] && svc="rag_cisuc"
+    [[ "$(container_env "$svc" "${a%%=*}")" == "${a#*=}" ]] || die "${a%%=*} is not ${a#*=} in the orchestrator container"
   done
   log "configuration verified: ${assignments[*]}"
 

@@ -47,6 +47,12 @@ POOL_MIN_SIZE: int = int(os.environ["RAG_POOL_MIN_SIZE"])
 RERANKER_MODEL: str = os.environ["RAG_RERANKER_MODEL"]
 # Max entries in the per-(query, top_k) result cache; 0 disables it.
 QUERY_CACHE_SIZE: int = int(os.environ["RAG_QUERY_CACHE_SIZE"])
+# Final order of the reranked pool: "off" = cross-encoder score only; "ce_rrf" = 1/(60+rank_ce) + 1/(60+rank_rrf).
+# Read once at startup (so the result cache never mixes the two orders). Not required: unset means "off".
+FUSION: str = os.environ.get("RAG_FUSION", "off").strip().lower() or "off"
+if FUSION not in ("off", "ce_rrf"):
+    raise ValueError(f"RAG_FUSION must be 'off' or 'ce_rrf' (got '{FUSION}')")
+FUSION_K: int = 60  # the usual RRF constant
 
 # Models Configuration
 LLM_PROVIDER: str = os.environ["LLM_PROVIDER"].lower()
@@ -165,6 +171,16 @@ def _rerank_com_pontuacoes(candidates: list[Document], query: str) -> list[tuple
     with _reranker_lock:
         scores = reranker.predict([(query, doc.page_content) for doc in candidates])
     return sorted(zip(candidates, scores), key=lambda pair: float(pair[1]), reverse=True)
+
+
+def _fundir_ce_rrf(reranked: list[tuple[Document, Any]], posicao_rrf: dict[str, int]) -> list[tuple[Document, Any]]:
+    """Reorder (doc, cross-encoder score) pairs, best cross-encoder first, by 1/(K+rank_ce) + 1/(K+rank_rrf).
+    `posicao_rrf` is each chunk's 1-based place in the RRF list (by _rrf_key); a chunk missing from it counts as
+    last. The scores are not touched, only the order. Ties keep the cross-encoder order (the sort is stable)."""
+    fim = len(posicao_rrf) + 1
+    pontuado = [(1.0 / (FUSION_K + i) + 1.0 / (FUSION_K + posicao_rrf.get(_rrf_key(doc), fim)), (doc, score))
+                for i, (doc, score) in enumerate(reranked, start=1)]
+    return [par for _, par in sorted(pontuado, key=lambda x: -x[0])]
 
 
 def _rerank_pool(candidates: list[Document], query: str, top_k: int) -> list[Document]:
@@ -413,9 +429,12 @@ def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | Non
     rerank_start = time.time()
     # The scores are kept: each result carries its cross-encoder score, which callers can use to decide
     # how relevant a chunk is (not only its rank), and the trace reports them.
-    reranked = _rerank_com_pontuacoes(pool_docs, query)
-    top_docs = [doc for doc, _ in reranked][:top_k]
-    top_scores = [float(score) for _, score in reranked][:top_k]
+    reranked = _rerank_com_pontuacoes(pool_docs, query)  # cross-encoder order; the trace reports this one
+    final = reranked
+    if FUSION == "ce_rrf":
+        final = _fundir_ce_rrf(reranked, {_rrf_key(e["doc"]): i for i, e in enumerate(sorted_entries, start=1)})
+    top_docs = [doc for doc, _ in final][:top_k]
+    top_scores = [float(score) for _, score in final][:top_k]
     rerank_s = time.time() - rerank_start
 
     print(
@@ -436,6 +455,7 @@ def get_relevant_chunks(query: str, top_k: int = 15, where: dict[str, Any] | Non
         trace.update({
             "query": query,
             "top_k": top_k,
+            "fusao": FUSION,
             "pool_size": pool_size,
             "completo": completo,
             "rerank_s": round(rerank_s, 3),

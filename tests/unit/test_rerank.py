@@ -324,3 +324,52 @@ class TestTrace:
         d = doc("some text", source_file="p/x.md")
         assert retrieval._ref(d)["id"] == diagnostics.id_chunk("p/x.md", "some text")
         assert retrieval._ref(doc("t", source_file=""))["id"] == diagnostics.id_chunk("", "t")
+
+
+class TestFusionCeRrf:
+    """RAG_FUSION=ce_rrf: the final order is 1/(60+rank_ce) + 1/(60+rank_rrf); off keeps the cross-encoder order."""
+
+    def test_pure_function_moves_a_chunk_the_rrf_ranks_first(self):
+        a, b, c = doc("A"), doc("B"), doc("C")
+        reranked = [(a, 3.0), (b, 2.0), (c, 1.0)]  # cross-encoder order A, B, C
+        rrf = {retrieval._rrf_key(b): 1, retrieval._rrf_key(c): 2, retrieval._rrf_key(a): 3}
+
+        ordered = retrieval._fundir_ce_rrf(reranked, rrf)
+
+        # B: 1/62+1/61 = .03252, A: 1/61+1/63 = .03227, C: 1/63+1/62 = .03200
+        assert [d.page_content for d, _ in ordered] == ["B", "A", "C"]
+        assert dict((d.page_content, s) for d, s in ordered) == {"A": 3.0, "B": 2.0, "C": 1.0}  # scores untouched
+
+    def test_agreeing_lists_and_ties_keep_the_cross_encoder_order(self):
+        a, b = doc("A"), doc("B")
+        reranked = [(a, 2.0), (b, 1.0)]
+        assert [d.page_content for d, _ in retrieval._fundir_ce_rrf(
+            reranked, {retrieval._rrf_key(a): 1, retrieval._rrf_key(b): 2})] == ["A", "B"]
+        assert [d.page_content for d, _ in retrieval._fundir_ce_rrf(  # B/A swapped in RRF: equal sums, stable
+            reranked, {retrieval._rrf_key(a): 2, retrieval._rrf_key(b): 1})] == ["A", "B"]
+
+    def test_chunk_missing_from_the_rrf_list_counts_as_last(self):
+        a, b = doc("A"), doc("B")
+        ordered = retrieval._fundir_ce_rrf([(a, 2.0), (b, 1.0)], {retrieval._rrf_key(b): 1})
+        # A: 1/61+1/62 (last in RRF = rank 2) = .03252; B: 1/62+1/61 = .03252: equal, so the CE order stays
+        assert [d.page_content for d, _ in ordered] == ["A", "B"]
+
+    def test_default_is_off(self):
+        assert retrieval.FUSION == "off"
+
+    def test_off_orders_by_cross_encoder_on_reorders(self, engine, monkeypatch):
+        # cross-encoder score = chunk number, so its order is 4, 3, 2, 1, 0; the RRF puts chunk 0/2 first.
+        off = retrieval.get_relevant_chunks("topic", top_k=5)
+        assert [r["text"] for r in off][0] == "chunk 4"
+
+        retrieval._query_cache.clear()
+        monkeypatch.setattr(retrieval, "FUSION", "ce_rrf")
+        trace = {}
+        on = retrieval.get_relevant_chunks("topic", top_k=5, trace=trace)
+
+        assert [r["text"] for r in on][0] == "chunk 2"
+        assert sorted(r["text"] for r in on) == sorted(r["text"] for r in off)  # same chunks, other order
+        assert {r["text"]: r["score"] for r in on} == {r["text"]: r["score"] for r in off}  # scores are the CE logits
+        assert trace["fusao"] == "ce_rrf"
+        assert trace["rerank"][0]["rank_ce"] == 1  # the trace still reports the cross-encoder order
+        assert trace["final"][0] != trace["rerank"][0]["id"]

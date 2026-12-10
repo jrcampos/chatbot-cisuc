@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-import yaml
+
+from external_sources.projects.common.yamlfile import label, read_yaml
 
 _LIST_KEYS = (
     "link_fields", "ignore_url_patterns", "call_specific_markers",
@@ -16,7 +18,7 @@ _LIST_KEYS = (
 
 @dataclass(frozen=True)
 class DocumentPolicy:
-    """Loaded document policy (a source's document_policy.yaml)."""
+    """Loaded document policy (a source's `document_policy` section)."""
 
     link_fields: tuple[str, ...]
     ignore_url_patterns: tuple[str, ...]
@@ -30,10 +32,9 @@ class DocumentPolicy:
     follow_download_text_patterns: tuple[str, ...] = ()
 
 
-def load_policy(path: str | Path) -> DocumentPolicy:
-    """Load and validate the policy YAML; raises ValueError when malformed."""
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+def load_policy(source: str | Path | dict[str, Any]) -> DocumentPolicy:
+    """Load and validate the policy (a YAML file or a loaded section); raises ValueError when malformed."""
+    data, path = read_yaml(source), label(source)
     if not isinstance(data, dict):
         raise ValueError(f"{path}: top level must be a mapping")
     values: dict[str, tuple[str, ...]] = {}

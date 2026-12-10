@@ -149,7 +149,7 @@ class Loader:
 
     def _quality(self, source: str) -> dict[str, Any]:
         try:
-            return load_quality_policy(source, sources()[source].config_dir / "quality_policy.yaml")
+            return load_quality_policy(source, sources()[source].section("quality_policy"))
         except (KeyError, ValueError):
             return {"required_fields": ["title", "source_url"]}
 

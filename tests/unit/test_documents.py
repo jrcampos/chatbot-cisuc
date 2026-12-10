@@ -401,7 +401,7 @@ class TestPolicyTextPatterns:
         import yaml
 
         assert POLICY.call_specific_text_patterns
-        base = yaml.safe_load(open("external_sources/projects/eu_funding_tenders/config/document_policy.yaml"))
+        base = dict(DOCUMENT_POLICY)
         for bad in ("nope", ["("]):
             base["call_specific_text_patterns"] = bad
             path = tmp_path / "p.yaml"
@@ -600,7 +600,7 @@ class TestGlobalSkipPolicy:
         """Bad regexes or non-lists fail loudly"""
         import yaml
 
-        base = yaml.safe_load(open(DOCUMENT_POLICY, encoding="utf-8"))
+        base = dict(DOCUMENT_POLICY)
         for bad in (["("], "x", [1]):
             base["skip_url_patterns"] = bad
             path = tmp_path / "p.yaml"

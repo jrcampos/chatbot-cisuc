@@ -5,7 +5,8 @@ A spec (YAML, one per plugin) says what to do with every raw key a source
 sends: either `{ignore: "<reason>"}` or a list of rules
 `{to, parse: [steps], applies_to?}`. `to` is a normalized top-level field or
 `details.<name>`. Steps are transform names (or `{name: {kwargs}}`) from
-normalization.transforms. Top-level keys: `source`, `anchors` (free space for
+normalization.transforms. Top-level keys: `source`, `timezone` (the zone of the source's local dates
+and times, Europe/Brussels when absent), `anchors` (free space for
 YAML anchors), `not_applicable` ({field: [record_types]} for fields no raw key
 feeds), `finalizers` ([names] run after all rules), `transform_modules`
 ([dotted module paths] imported before the steps are validated, so a spec
@@ -23,7 +24,8 @@ import inspect
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,7 @@ from external_sources.projects.common.normalization.transforms import (
     is_date_producer,
     registered_transforms,
 )
+from external_sources.projects.common.yamlfile import DuplicateKeyError, read_yaml
 
 TOP_LEVEL_TARGETS: tuple[str, ...] = (
     "natural_key",
@@ -50,6 +53,7 @@ _DETAILS_PREFIX = "details."
 _DETAILS_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _ALLOWED_TOP_KEYS = {
     "source",
+    "timezone",
     "anchors",
     "not_applicable",
     "finalizers",
@@ -99,6 +103,7 @@ class FieldSpec:
     ignored: dict[str, str]
     not_applicable: dict[str, tuple[str, ...]]
     finalizers: tuple[str, ...]
+    timezone: str = "Europe/Brussels"
 
     def declared_keys(self) -> set[str]:
         """Every raw key the spec knows about (mapped or ignored)."""
@@ -139,6 +144,8 @@ def derive_status(
     if status in ("open", "forthcoming") and deadline:
         try:
             deadline_dt = datetime.fromisoformat(deadline)
+            if len(deadline) == 10:  # a day without a time: open until that day ends, in the source's zone
+                deadline_dt = (deadline_dt + timedelta(days=1)).replace(tzinfo=ZoneInfo(ctx.get("tz", "Europe/Brussels")))
             # Treat naive datetime as UTC
             if deadline_dt.tzinfo is None:
                 deadline_dt = deadline_dt.replace(tzinfo=UTC)
@@ -166,31 +173,6 @@ def is_valid_target(target: Any) -> bool:
     return target.startswith(_DETAILS_PREFIX) and bool(
         _DETAILS_NAME.match(target[len(_DETAILS_PREFIX):])
     )
-
-
-class _DuplicateKeyLoader(yaml.SafeLoader):
-    """YAML loader that rejects duplicate keys while preserving anchors/aliases."""
-
-
-
-def _construct_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[str, Any]:
-    """Construct a mapping, rejecting duplicate keys."""
-    loader.flatten_mapping(node)
-    pairs = []
-    seen: set[Any] = set()
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=False)
-        if key in seen:
-            raise SpecError(f"duplicate key {key!r} in mapping")
-        seen.add(key)
-        value = loader.construct_object(value_node, deep=False)
-        pairs.append((key, value))
-    return dict(pairs)
-
-
-_DuplicateKeyLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping
-)
 
 
 def _parse_step(raw_step: Any, where: str) -> Step:
@@ -279,15 +261,14 @@ def _parse_rule(raw_key: str, raw_rule: Any, where: str) -> Rule:
     )
 
 
-def load_spec(path: str | Path) -> FieldSpec:
-    """Load and validate a field spec YAML; raises SpecError when malformed."""
-    path = Path(path)
+def load_spec(source: str | Path | dict[str, Any], name: str | None = None) -> FieldSpec:
+    """Load and validate a field spec (a YAML file, or a loaded spec named `name`); raises SpecError."""
+    path = Path(name or "spec") if isinstance(source, dict) else Path(source)
     try:
-        with open(path, encoding="utf-8") as f:
-            data = yaml.load(f, Loader=_DuplicateKeyLoader)  # nosec B506: a SafeLoader subclass
+        data = read_yaml(source)
     except FileNotFoundError as e:
         raise SpecError(f"spec file not found: {path}") from e
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, DuplicateKeyError) as e:
         raise SpecError(f"{path}: invalid YAML: {e}") from e
 
     if not isinstance(data, dict):
@@ -384,7 +365,14 @@ def load_spec(path: str | Path) -> FieldSpec:
     else:
         finalizers = ()
 
+    timezone = str(data.get("timezone") or "Europe/Brussels")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise SpecError(f"{path}: unknown timezone {timezone!r}") from None
+
     return FieldSpec(
+        timezone=timezone,
         source=str(source_value or path.stem),
         rules=rules,
         ignored=ignored,
@@ -414,7 +402,7 @@ def apply_spec(spec: FieldSpec, raw: dict[str, Any], ctx: dict[str, Any]) -> dic
     current UTC time. Returns {"fields": {...top-level...}, "details": {...}};
     targets whose value is empty are omitted.
     """
-    ctx = dict(ctx)
+    ctx = {**ctx, "tz": spec.timezone}
     # Set now when missing or None
     if "now" not in ctx or ctx["now"] is None:
         ctx["now"] = datetime.now(UTC)
@@ -438,4 +426,7 @@ def apply_spec(spec: FieldSpec, raw: dict[str, Any], ctx: dict[str, Any]) -> dic
                 fields[rule.to] = value
     for name in spec.finalizers:
         _FINALIZERS[name](fields, details, ctx)
+    cutoffs = [fields.get("deadline_date"), *(details.get("deadline_dates") or [])]
+    if any(isinstance(d, str) and len(d) == 10 for d in cutoffs):
+        details["deadline_timezone"] = spec.timezone  # a day without a time ends in this zone
     return {"fields": fields, "details": details}

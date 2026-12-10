@@ -23,7 +23,8 @@ ROUTING_RULE = (
     "REGRA 0: Começa SEMPRE a resposta com UMA etiqueta de fonte:\n"
     "  [CALLS] se a pergunta é sobre oportunidades de financiamento: concursos, calls, candidaturas, "
     "bolsas, grants, prazos de submissão, orçamentos de concursos ou programas de financiamento "
-    "(Horizon Europe, ERC, MSCA, Digital Europe, LIFE, EDF, ...);\n"
+    "(Horizon Europe, ERC, MSCA, Digital Europe, LIFE, EDF, FCT, Portugal 2030, EEA Grants, "
+    "ERA-NET joint calls, MIT/CMU/UT Austin Portugal, FLAD, ...);\n"
     "  [AMBOS] se cruza o CISUC com oportunidades de financiamento (ex: 'que concursos servem para o grupo X do CISUC');\n"
     "  [CISUC] para tudo o resto (investigadores, projetos, publicações, grupos, notícias do CISUC).\n"
     "Depois da etiqueta, um espaço e o texto de pesquisa (ex: '[CALLS] quantum computing').\n"
@@ -105,5 +106,5 @@ def build_context(cisuc_docs: list[dict[str, Any]], call_docs: list[dict[str, An
         sections.append("### CISUC knowledge base\n\n" + body)
     if CALLS in sources:
         body = "\n\n---\n\n".join(doc["text"] for doc in call_docs) or "(no matching open or forthcoming funding calls)"
-        sections.append("### EU funding calls (open and forthcoming, EU Funding & Tenders Portal)\n\n" + body)
+        sections.append("### Funding calls (open and forthcoming; each call names its source)\n\n" + body)
     return "\n\n".join(sections)

@@ -13,10 +13,8 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
-import yaml
 
 from external_sources.projects.eu_funding_tenders import transforms as ft
-from external_sources.projects.eu_funding_tenders.topics import SPEC_PATH as _SPEC_PATH
 from external_sources.projects.eu_funding_tenders.topics import TopicsPlugin
 
 FIXED_NOW = datetime(2026, 9, 1, tzinfo=UTC)
@@ -598,7 +596,7 @@ class TestFTPortalFieldSpec:
             "  startDate: [{to: start_date, parse: [first, iso_datetime]}]\n"
             "  budget: [{to: funding_amount, parse: [first]}]\n"
         )
-        plugin = TopicsPlugin(spec_path=spec_path, now=FIXED_NOW)
+        plugin = TopicsPlugin(spec=spec_path, now=FIXED_NOW)
         metadata = {
             "identifier": ["X-1"],
             "title": ["T"],
@@ -642,9 +640,9 @@ class TestFTPortalFieldSpec:
 
     def test_shipped_spec_declares_its_transform_module(self):
         """The shipped spec brings its own ft_* transforms via transform_modules"""
-        text = _SPEC_PATH.read_text()
+        from tests.unit.eu_portal import SOURCE_YAML
 
-        assert yaml.safe_load(text)["transform_modules"] == [
+        assert SOURCE_YAML["specs"]["topics"]["transform_modules"] == [
             "external_sources.projects.eu_funding_tenders.transforms"
         ]
 
@@ -781,7 +779,7 @@ class TestFTPortalScopeFilter:
         assert records[0].status == "open"
 
     @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
-    def test_info_line_reports_dropped_count(self, mock_post, capsys):
+    def test_dropped_records_are_counted_by_status(self, mock_post):
         dead_1 = rich_metadata(
             identifier=["DEAD-1"], deadlineDate=["2024-03-01T00:00:00.000+0000"]
         )
@@ -790,13 +788,9 @@ class TestFTPortalScopeFilter:
         )
         _mock_search(mock_post, rich_metadata(identifier=["LIVE-1"]), dead_1, dead_2)
 
-        _single_programme_plugin().fetch()
+        outcome = _single_programme_plugin().collect()
 
-        out = capsys.readouterr().out
-        assert (
-            "[INFO] ft_portal: dropped 2 out-of-scope record(s) "
-            "(status=closed after deadline check)"
-        ) in out
+        assert outcome.skipped == {"status:closed": 2}
 
     @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
     def test_no_info_line_when_nothing_is_dropped(self, mock_post, capsys):
@@ -807,15 +801,15 @@ class TestFTPortalScopeFilter:
         assert "out-of-scope" not in capsys.readouterr().out
 
     @patch("external_sources.projects.eu_funding_tenders.client.requests.post")
-    def test_open_only_scope_also_drops_forthcoming(self, mock_post, capsys):
+    def test_open_only_scope_also_drops_forthcoming(self, mock_post):
         open_rec = rich_metadata(identifier=["OPEN-1"])
         forthcoming = rich_metadata(identifier=["FORTH-1"], status=["31094501"])
         _mock_search(mock_post, open_rec, forthcoming)
 
-        records = _single_programme_plugin(statuses=["open"]).fetch()
+        outcome = _single_programme_plugin(statuses=["open"]).collect()
 
-        assert [r.natural_key for r in records] == ["OPEN-1"]
-        assert "dropped 1 out-of-scope record(s) (status=forthcoming" in capsys.readouterr().out
+        assert [r.natural_key for r in outcome.records] == ["OPEN-1"]
+        assert outcome.skipped == {"status:forthcoming": 1}
 
     def test_filter_in_scope_splits_by_derived_status(self):
         plugin = TopicsPlugin(now=FIXED_NOW)

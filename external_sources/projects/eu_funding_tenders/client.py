@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -26,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 import requests
-import yaml
 
 from external_sources.core.base import Failure, SourcePlugin
 from external_sources.core.http_cache import USER_AGENT
@@ -34,14 +32,39 @@ from external_sources.core.resilience import RetryingHTTP, RetryPolicy, retry_ca
 from external_sources.projects.common.normalization import apply_spec, dedupe_by_natural_key, load_spec
 from external_sources.projects.common.normalization.transforms import first, strip
 from external_sources.projects.common.record import NormalizedRecord
-from external_sources.projects.eu_funding_tenders import CONFIG_DIR
+from external_sources.projects.common.registry import package_config
+from external_sources.projects.common.yamlfile import read_yaml
 
-PROGRAMMES_PATH = CONFIG_DIR / "programmes.yaml"
+PORTAL_URL = "https://ec.europa.eu/info/funding-tenders/opportunities/portal"
+TOPIC_PAGE = PORTAL_URL + "/screen/opportunities/topic-details/{identifier}"
+_PORTAL = re.compile(r"^https://ec\.europa\.eu/info/funding-tenders/opportunities/")
+
+
+def topic_page_url(record: Any) -> str | None:
+    """The portal page of a record (`.../topic-details/<IDENTIFIER>`), or None off-portal."""
+    url = str(getattr(record, "source_url", "") or "")
+    if "/portal/screen/opportunities/" in url:  # topic-details/<ID>, competitive-calls-cs/<id>, ...
+        return url
+    if _PORTAL.match(url) and getattr(record, "natural_key", None):
+        return TOPIC_PAGE.format(identifier=record.natural_key)
+    return None
+
+
+def source_page(record: Any) -> dict[str, Any] | None:
+    url = topic_page_url(record)
+    return {"kind": "topic_page", "title": "EU Funding & Tenders Portal topic page", "url": url} if url else None
+
+
+def programme_id(record: Any) -> str | None:
+    raw = getattr(record, "raw", None)
+    value = first(raw.get("frameworkProgramme"), {}) if isinstance(raw, dict) else None
+    return str(value) if value else None
 
 
 class PortalSearch(SourcePlugin):
     """
-    Base of the portal pipelines. Subclasses set `name`, `SEARCH_TYPE` and the field spec, and
+    Base of the portal pipelines. Subclasses set `name`, `SEARCH_TYPE` and `SPEC` (their spec in
+    source.yaml's `specs`), and
     implement `fetch()`. Only records whose derived status is in `self.statuses` leave a pipeline
     (`_filter_in_scope`): the search index still flags long-expired calls as open.
     """
@@ -52,24 +75,26 @@ class PortalSearch(SourcePlugin):
     PAGE_SIZE: int = 50
     MAX_PAGES: int = 20  # safety cap — 50*20 = 1000 results per query
     SEARCH_TYPE: str
+    SPEC: str
     # Whole "request + parse" attempts per page (each request also has its own HTTP retries).
     PAGE_RETRY = RetryPolicy(max_attempts=2, base_delay=5.0, max_delay=30.0)
 
     def __init__(
         self,
-        spec_path: str | Path,
-        config_path: str | Path = PROGRAMMES_PATH,
+        spec: str | Path | dict[str, Any] | None = None,
+        programmes: str | Path | dict[str, Any] | None = None,
         statuses: list[str] | None = None,
         now: datetime | None = None,
         http: RetryingHTTP | None = None,
         discover_all: bool = False,
         sleep: Callable[[float], None] = time.sleep,
+        **_: Any,
     ) -> None:
         """
         Args:
-            spec_path: field spec YAML of the pipeline.
-            config_path: programme ids/labels, status codes and the detail endpoint
-                (config/programmes.yaml).
+            spec: field spec of the pipeline (default: source.yaml's `specs.<SPEC>`).
+            programmes: programme ids/labels, status codes and the detail endpoint
+                (default: source.yaml's `programmes`).
             statuses: call statuses to fetch, as keys of the config's status_codes map.
                 Defaults to open and forthcoming — closed is out of scope.
             now: fixed clock used for status derivation (tests only).
@@ -79,12 +104,13 @@ class PortalSearch(SourcePlugin):
                 portal's facet endpoint, so a call in an unconfigured programme is never missed.
             sleep: sleep function used between retries (tests: no-op).
         """
-        with open(config_path, encoding="utf-8") as f:
-            self.config: dict[str, Any] = yaml.safe_load(f)
+        source = package_config("eu_funding_tenders")
+        self.config: dict[str, Any] = read_yaml(programmes) if programmes is not None else source["programmes"]
         self.programmes: dict[str, dict[str, str]] = self.config["programmes"]
         self._status_codes: dict[str, str] = self.config["status_codes"]
         self.statuses: list[str] = statuses or ["open", "forthcoming"]
-        self.field_spec = load_spec(spec_path)
+        self.field_spec = load_spec(spec if spec is not None else source["specs"][self.SPEC],
+                                    None if spec is not None else f"eu_funding_tenders/source.yaml specs.{self.SPEC}")
         self._now = now
         self.discover_all = discover_all
         self._sleep = sleep
@@ -316,9 +342,13 @@ class PortalSearch(SourcePlugin):
             record = self._safe_record(result, self._programme_label(result))
             if record is not None:
                 records.append(record)
-        records, _ = dedupe_by_natural_key(records)
+        return self._in_scope(records)
+
+    def _in_scope(self, records: list[NormalizedRecord]) -> list[NormalizedRecord]:
+        """`records` without duplicates and without those out of scope, every drop counted (`skip`)."""
+        records, duplicates = dedupe_by_natural_key(records)
+        self.skip("duplicate", duplicates)
         kept, dropped = self._filter_in_scope(records)
-        if dropped:
-            print(f"[INFO] {self.name}: dropped {sum(dropped.values())} out-of-scope record(s) {dropped}",
-                  file=sys.stderr)
+        for status, count in dropped.items():
+            self.skip(f"status:{status}", count)
         return kept

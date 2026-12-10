@@ -1,7 +1,7 @@
 """
 Quality policy, required-field gaps and the alert log for enriched records.
 
-The policy (the source's quality_policy.yaml) names the required fields per source; `compute_gaps`
+The policy (the source's `quality_policy`) names the required fields per source; `compute_gaps`
 records what could not be filled and why. The store loader applies the coverage gates
 (store/loader.py); alerts go to alerts.log and NEVER block extraction or drop records.
 """
@@ -12,20 +12,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
 
 from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.yamlfile import label as config_label
+from external_sources.projects.common.yamlfile import read_yaml
 
 
-def load_quality_policy(plugin: str, path: str | Path) -> dict[str, Any]:
-    """Load `plugin`'s policy; raises KeyError for an unknown plugin."""
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
-    if plugin not in data:
+def load_quality_policy(plugin: str, source: str | Path | dict[str, Any]) -> dict[str, Any]:
+    """`plugin`'s policy, else the `default` one; raises KeyError when there is neither."""
+    data, path = read_yaml(source) or {}, config_label(source)
+    key = plugin if plugin in data else "default"
+    if key not in data:
         raise KeyError(f"No quality policy for plugin {plugin!r} in {path}")
-    policy = data[plugin]
-    if not isinstance(policy.get("required_fields"), list):
-        raise ValueError(f"{path}: {plugin}.required_fields must be a list")
+    policy = data[key]
+    if not isinstance(policy, dict) or not isinstance(policy.get("required_fields"), list):
+        raise ValueError(f"{path}: {key}.required_fields must be a list")
     return policy
 
 

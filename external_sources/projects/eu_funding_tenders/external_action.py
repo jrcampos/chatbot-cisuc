@@ -3,7 +3,7 @@ External-action pipeline (search type 2): EU external-action calls for proposals
 
 Grants and twinning calls (frameworkProgramme 111111, "EU External Action - Prospect", formerly
 EuropeAid). One query, every status in scope; expired calls the index still flags open are dropped
-by the derived status. Mapped by config/fields_external_action.yaml.
+by the derived status. Mapped by source.yaml's `external_action` spec.
 
 The payload has no description: the call texts are the published documents (guidelines for
 applicants, twinning fiche), kept as `details.publication_documents` so the document pipeline can
@@ -15,15 +15,12 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from typing import Any
 
 from external_sources.projects.common.normalization.transforms import transform
 from external_sources.projects.common.record import NormalizedRecord
-from external_sources.projects.eu_funding_tenders import CONFIG_DIR
 from external_sources.projects.eu_funding_tenders.client import PortalSearch
 
-SPEC_PATH = CONFIG_DIR / "fields_external_action.yaml"
 _FACETS = ("frameworkProgramme", "contractType", "geographicalZones", "programmeDivisionProspect")
 
 
@@ -71,9 +68,10 @@ class ExternalActionPlugin(PortalSearch):
 
     name = "ft_europeaid"
     SEARCH_TYPE = "2"
+    SPEC = "external_action"
 
-    def __init__(self, spec_path: str | Path = SPEC_PATH, **kwargs: Any) -> None:
-        super().__init__(spec_path=spec_path, **kwargs)
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
         self.facet_labels: dict[str, dict[str, str]] = {}
 
     def fetch(self) -> list[NormalizedRecord]:

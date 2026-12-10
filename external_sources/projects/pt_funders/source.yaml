@@ -1,0 +1,54 @@
+# Portuguese research funders' own call pages (one entry per site in `sites`).
+# Everything this source declares; a policy it omits comes from common/config/source_defaults.yaml.
+
+sources:
+  - name: "pt_funders"
+    plugin: "external_sources.projects.pt_funders.calls:FunderCalls"
+    record_kind: "call"
+    base_url: "https://mitportugal.org/index.php/calls"
+    description: "Portuguese research funders' own calls: MIT, CMU and UT Austin Portugal programmes (visiting researchers and students, dual-degree PhD scholarships) and FLAD science grants"
+    licence: "Published by each programme or foundation on its own site (no reuse terms published); reused with attribution and a link to the call page"
+    attribution: "Source: the call page of the programme or foundation named in the record"
+    source_page: {kind: "call_page", title: "{programme} call page"}
+
+specs:
+  fields:
+    # Field spec of a funder's call page (built by calls.py). Its dates stay in the description.
+    source: pt_funders
+    transform_modules: [external_sources.projects.pt_funders.calls]
+
+    finalizers: [derive_status]
+
+    fields:
+      key: [{to: natural_key, parse: [funder_key]}]
+      url: [{to: source_url, parse: [strip]}]
+      title: [{to: title, parse: [strip]}]
+      text: [{to: description, parse: [strip]}]
+      language: [{to: details.language, parse: [strip]}]
+      state:
+        - {to: status, parse: [strip]}
+        - {to: details.source_status, parse: [strip]}
+      documents: [{to: details.document_links, parse: [deep_clean], may_be_empty: true}]
+
+sites:
+  # Sites read by calls.py. listing + links: the page that lists the calls and a regex matched against
+  # each absolute link URL in its main content; pages: call pages read directly. language: of the pages.
+  mit_portugal:
+    label: MIT Portugal Program
+    language: en
+    listing: https://mitportugal.org/index.php/calls
+    links: '/calls/[^/?#]+$'
+  cmu_portugal:
+    label: CMU Portugal Program
+    language: en
+    pages: [https://cmuportugal.org/admissions-and-scholarships/]
+  ut_austin_portugal:
+    label: UT Austin Portugal Program
+    language: en
+    listing: https://utaustinportugal.org/calls/
+    links: '/calls/[^/?#]+/?$'
+  flad:
+    label: FLAD — Fundação Luso-Americana para o Desenvolvimento
+    language: pt
+    listing: https://www.flad.pt/ciencia-e-tecnologia/
+    links: '^https://www\.flad\.pt/[a-z0-9-]+/$'

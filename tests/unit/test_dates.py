@@ -19,6 +19,16 @@ def test_parse_deadline_variants(text, expected):
     assert parse_deadline(text) == expected
 
 
+@pytest.mark.parametrize("text,expected", [
+    ("19 de janeiro de 2027 17:00", "2027-01-19T17:00:00+00:00"),
+    ("1 julho 2026 16:30", "2026-07-01T15:30:00+00:00"),
+    ("5 março 2027", "2027-03-05"),
+])
+def test_parse_deadline_portuguese_in_lisbon(text, expected):
+    """Portuguese month names; times read in the zone the caller names"""
+    assert parse_deadline(text, tz="Europe/Lisbon") == expected
+
+
 @pytest.mark.parametrize("text", ["", "soon", "TBD", "31 February 2026", "17:00:00 CET", "12 Foo 2026"])
 def test_parse_deadline_garbage_is_none(text):
     """Unparseable or invalid input yields None without raising"""
@@ -54,3 +64,36 @@ def test_calendar_date_is_the_brussels_date():
     assert calendar_date("2026-11-03") == date(2026, 11, 3)
     assert calendar_date("2026-11-03T16:00:00Z") == date(2026, 11, 3)
     assert calendar_date("nonsense") is None and calendar_date(None) is None
+
+
+def test_find_dates_reads_days_and_months_in_english_and_portuguese():
+    from datetime import date
+
+    from external_sources.projects.common.extraction.dates import find_dates
+
+    text = "from December 7, 2026 to 20/01/2027; janeiro 2027 a 15 de fevereiro de 2027"
+    assert [(a, b) for a, b, _, _ in find_dates(text)] == [
+        (date(2026, 12, 7), date(2026, 12, 7)), (date(2027, 1, 20), date(2027, 1, 20)),
+        (date(2027, 1, 1), date(2027, 1, 31)), (date(2027, 2, 15), date(2027, 2, 15))]
+
+
+def test_mentions_date_from_counts_days_and_whole_months():
+    from datetime import date
+
+    from external_sources.projects.common.extraction.dates import mentions_date_from
+
+    today = date(2026, 12, 9)
+    assert mentions_date_from("submissions due by: January 20, 2027", today)
+    assert mentions_date_from("candidaturas até dezembro 2026", today)  # until the month ends
+    assert not mentions_date_from("Deadline: May 25, 2026. Results: 30/11/2026", today)
+
+
+def test_find_dates_needs_a_month_name_and_a_whole_year():
+    from datetime import date
+
+    from external_sources.projects.common.extraction.dates import find_dates, mentions_date_from
+
+    assert [d for d, _, _, _ in find_dates("Submissions until 2027-03-15")] == [date(2027, 3, 15)]
+    assert find_dates("Item 12 20270") == []
+    assert not mentions_date_from("launched two years ago, 2027 edition", date(2026, 12, 9))
+    assert mentions_date_from("15 set 2027", date(2026, 12, 9))  # a short form next to a day counts

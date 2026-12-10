@@ -2,23 +2,20 @@
 Cascade pipeline (search type 8): open calls for financial support to third parties, launched by
 EU-funded projects. The call texts are written by the organising project, not by the Commission.
 
-One query covers every programme (programme label from config/programmes.yaml, else the portal's
+One query covers every programme (programme label from source.yaml's `programmes`, else the portal's
 facet label). No detail endpoint: the search payload is the whole record, mapped by
-config/fields_cascade.yaml. When the portal description is empty, the call's "further information"
+source.yaml's `cascade` spec. When the portal description is empty, the call's "further information"
 text is used and marked as such.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from external_sources.projects.common.normalization.transforms import transform
 from external_sources.projects.common.record import NormalizedRecord
-from external_sources.projects.eu_funding_tenders import CONFIG_DIR
 from external_sources.projects.eu_funding_tenders.client import PortalSearch
 
-SPEC_PATH = CONFIG_DIR / "fields_cascade.yaml"
 
 
 @transform("ft_cascade_key")
@@ -33,9 +30,7 @@ class CascadePlugin(PortalSearch):
 
     name = "ft_cascade"
     SEARCH_TYPE = "8"
-
-    def __init__(self, spec_path: str | Path = SPEC_PATH, **kwargs: Any) -> None:
-        super().__init__(spec_path=spec_path, **kwargs)
+    SPEC = "cascade"
 
     def fetch(self) -> list[NormalizedRecord]:
         if self.discover_all:

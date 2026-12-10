@@ -3,8 +3,8 @@ Per-record, per-field verification: which layers (API, detail endpoint, document
 key field, whether they agree, and the resulting verdict, with the URLs that prove it.
 
 Declarative: the fields, how each is checked and what counts as independent come from the
-source's verification_policy.yaml; checked decisions for disagreements come from the verdicts file
-it names. Nothing here fetches anything or changes a value — the
+source's `verification_policy`; checked decisions for disagreements come from its
+`verification_verdicts`. Nothing here fetches anything or changes a value — the
 result is written to `details.verification` next to the values it judges.
 """
 
@@ -15,11 +15,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import yaml
 
-from external_sources.projects.common.extraction.dates import _BRUSSELS, calendar_date
+from external_sources.projects.common.extraction.dates import calendar_date
 from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.yamlfile import label, read_yaml
 
 KINDS = ("numeric", "date", "text_presence", "text_overlap", "official_text", "programme")
 STATUSES = ("confirmed", "single_source", "conflicting", "resolved", "absent")
@@ -27,10 +28,9 @@ _VERDICT_STATUSES = ("resolved", "confirmed", "conflicting")
 _DECISIONS = ("api", "document", "both", "neither", "open")
 
 
-def load_verification_policy(path: str | Path) -> dict[str, Any]:
-    """Load and validate the verification policy; raises ValueError when malformed."""
-    with open(path, encoding="utf-8") as f:
-        policy = yaml.safe_load(f) or {}
+def load_verification_policy(source: str | Path | dict[str, Any]) -> dict[str, Any]:
+    """Load and validate the verification policy (a YAML file or a loaded section); raises ValueError."""
+    policy, path = dict(read_yaml(source) or {}), label(source)
     fields = policy.get("fields")
     if not isinstance(fields, dict) or not fields:
         raise ValueError(f"{path}: 'fields' must be a non-empty mapping")
@@ -38,18 +38,19 @@ def load_verification_policy(path: str | Path) -> dict[str, Any]:
         if not isinstance(spec, dict) or spec.get("kind") not in KINDS:
             raise ValueError(f"{path}: fields.{name}: kind must be one of {KINDS}")
     policy.setdefault("tolerance", 0.01)
+    policy.setdefault("timezone", "Europe/Brussels")  # the zone deadlines are compared in
+    try:
+        ZoneInfo(policy["timezone"])
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"{path}: unknown timezone {policy['timezone']!r}") from None
     policy.setdefault("independent_groups", {"api": "portal", "detail": "portal", "document": "document"})
-    policy["_dir"] = str(Path(path).parent)
     return policy
 
 
-def load_verdicts(path: str | Path) -> list[dict[str, Any]]:
-    """Load the checked verdicts; every entry needs key|key_pattern, field, status, sources, checked_at."""
-    path = Path(path)
-    if not path.exists():
-        return []
-    with open(path, encoding="utf-8") as f:
-        entries = (yaml.safe_load(f) or {}).get("verdicts") or []
+def load_verdicts(source: str | Path | dict[str, Any]) -> list[dict[str, Any]]:
+    """Load the checked verdicts (a YAML file or a loaded section); every entry needs key|key_pattern,
+    field, status, sources, checked_at."""
+    entries, path = (read_yaml(source) or {}).get("verdicts") or [], label(source)
     if not isinstance(entries, list):
         raise ValueError(f"{path}: 'verdicts' must be a list")
     for i, entry in enumerate(entries):
@@ -102,19 +103,17 @@ class Verifier:
         verdicts: list[dict[str, Any]] | None = None,
         now: str | None = None,
         *,
-        programmes_path: str | Path,
+        programmes: str | Path | dict[str, Any],
         source_page: Callable[[Any], dict[str, Any] | None],
     ) -> None:
-        """`programmes_path`: the source's programme catalogue; `source_page`: the record's own
+        """`programmes`: the source's programme catalogue; `source_page`: the record's own
         page as a citable source (SourceInfo.source_page)."""
         self.policy = policy
         self.source_page = source_page
-        self.verdicts = load_verdicts(Path(self.policy["_dir"]) / self.policy["verdicts_file"]) \
-            if verdicts is None and self.policy.get("verdicts_file") else (verdicts or [])
+        self.verdicts = verdicts or []
         self.now = now or datetime.now(UTC).isoformat()
-        with open(programmes_path, encoding="utf-8") as f:
-            programmes = (yaml.safe_load(f) or {}).get("programmes") or {}
-        self._programme_key = {str(p.get("label", k)).lower(): k for k, p in programmes.items()}
+        catalogue = (read_yaml(programmes) or {}).get("programmes") or {}
+        self._programme_key = {str(p.get("label", k)).lower(): k for k, p in catalogue.items()}
         self._norm_cache: dict[str, str] = {}
 
     # ---- helpers ------------------------------------------------------------------------
@@ -218,22 +217,23 @@ class Verifier:
         document = _value(record, spec["document"]) if spec.get("document") else None
         if not candidates and not _filled(document):
             return self._verdict(record, "absent", None, {}, [], [], "none")
-        api_days = [calendar_date(c) for c in candidates]
+        tz = self.policy["timezone"]
+        api_days = [calendar_date(c, tz) for c in candidates]
         layers: dict[str, Any] = {}
         if candidates:
             layers["api"] = [d.isoformat() for d in api_days if d]
         sources = [self._page_source(record)] if candidates else []
         if not _filled(document):
             return self._verdict(record, "single_source", value, layers, ["api"], sources, "agreement")
-        doc_day = calendar_date(str(document))
+        doc_day = calendar_date(str(document), tz)
         layers["document"] = doc_day.isoformat() if doc_day else document
         sources.append(self._evidence_source(record, spec["document"]))
         if not candidates:
             return self._verdict(record, "single_source", document, layers, ["document"], sources, "agreement")
         note = None
         if "T" in str(document):
-            local = datetime.fromisoformat(str(document).replace("Z", "+00:00")).astimezone(_BRUSSELS)
-            note = f"document states {local:%H:%M} Brussels time"
+            local = datetime.fromisoformat(str(document).replace("Z", "+00:00")).astimezone(ZoneInfo(tz))
+            note = f"document states {local:%H:%M} {tz.split('/')[-1]} time"
         if doc_day in api_days:
             return self._verdict(record, "confirmed", value, layers, ["api", "document"], sources,
                                  "agreement", note)
@@ -241,7 +241,7 @@ class Verifier:
         doc_source = self._evidence_source(record, spec["document"])
         values = [_entry(d.isoformat(), "api", portal) for d in dict.fromkeys(api_days) if d]
         values.append(_entry(layers["document"], "document", doc_source.get("url"), doc_source.get("page")))
-        primary = calendar_date(value).isoformat() if calendar_date(value) else values[0]["value"]
+        primary = calendar_date(value, tz).isoformat() if calendar_date(value, tz) else values[0]["value"]
         verdict = self._verdict(record, "conflicting", value, layers, ["api"], sources, "agreement", note,
                                 range=_range(values, primary))
         notice = self._update_notice(record, spec, api_days)

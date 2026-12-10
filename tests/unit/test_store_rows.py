@@ -10,6 +10,7 @@ from external_sources.projects.common.store.batch import LoadBatch
 from external_sources.projects.common.store.chunks import chunk_markdown
 from external_sources.projects.common.store.rows import (
     LONG_VALUE_CHARS,
+    as_cutoff,
     norm,
     programme_key,
     provenance_rows,
@@ -189,3 +190,20 @@ class TestBatch:
 def test_nul_characters_are_stripped_everywhere():
     from external_sources.projects.common.store.loader import strip_nul
     assert strip_nul({"a\x00": ["x\x00y", {"k": "\x00"}], "n": 1}) == {"a": ["xy", {"k": ""}], "n": 1}
+
+
+class TestCutoffs:
+    def test_a_day_without_a_time_lasts_until_it_ends_in_the_source_zone(self):
+        """The view closes a call once every cut-off is past: a date-only deadline must not end at 00:00 UTC"""
+        assert as_cutoff("2027-01-20", "Europe/Lisbon") == "2027-01-20T23:59:59.999999+00:00"
+        assert as_cutoff("2027-07-20", "Europe/Brussels") == "2027-07-20T23:59:59.999999+02:00"
+        assert as_cutoff("2027-01-20", None).startswith("2027-01-20T23:59:59")
+
+    def test_a_cutoff_with_a_time_is_kept(self):
+        assert as_cutoff("2027-01-19T17:00:00+00:00", "Europe/Lisbon") == "2027-01-19T17:00:00+00:00"
+
+    def test_record_row_uses_the_record_zone(self):
+        record = make_record(deadline_date="2027-01-20",
+                             details={"deadline_timezone": "Europe/Lisbon", "deadline_dates": ["2027-01-20"]})
+        row = record_row(record, "fct", "2026-12-10T00:00:00+00:00")[0]
+        assert row["deadline_date"] == row["deadline_dates"][0] == "2027-01-20T23:59:59.999999+00:00"

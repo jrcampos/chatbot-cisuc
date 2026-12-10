@@ -193,6 +193,29 @@ def test_read_api_text_identifier_and_citations(db, reader, tmp_path):
     pack = queries.render_context(text[0], "deadlines")
     assert WP in pack.citations
 
+def test_a_day_deadline_stays_open_until_that_day_ends_in_its_zone(db, reader):
+    """A call due today (a date, no time) is still served today, not closed at 00:00 UTC"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    today = datetime.now(ZoneInfo("Europe/Lisbon")).date().isoformat()
+    record = make_record("FCT-today", deadline=today, details={"deadline_timezone": "Europe/Lisbon"})
+    Loader(db, POLICY).load(batch([record], source="fct"))
+    assert scalar(reader, "SELECT status FROM current.records WHERE natural_key = 'FCT-today'") == "open"
+    assert scalar(reader, "SELECT (deadline_date AT TIME ZONE 'Europe/Lisbon')::date::text FROM current.records "
+                          "WHERE natural_key = 'FCT-today'") == today
+
+
+def test_portuguese_records_are_searched_in_portuguese(db, reader):
+    records = [make_record("FCT-bolsas", title="Concurso de bolsas de investigação", details={"language": "pt"}),
+               make_record("HORIZON-Q-01")]
+    Loader(db, POLICY).load(batch(records, source="fct"))
+    assert "'investig'" in scalar(db, "SELECT search_tsv::text FROM extsrc.external_record WHERE natural_key = %s",
+                                  "FCT-bolsas")
+    hits = queries.search_calls(reader, queries.CallQuery(text="investigações", order="relevance"))
+    assert [h["natural_key"] for h in hits] == ["FCT-bolsas"] and hits[0]["rank"] > 0
+
+
 def test_retention_keeps_published_and_previous(db):
     for n in range(1, 5):
         Loader(db, POLICY).load(batch([make_record("HORIZON-T-01", title=f"v{n}")], n=n))

@@ -19,8 +19,9 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from external_sources.projects.common.record import NormalizedRecord, record_hash
 from external_sources.projects.common.registry import SourceInfo, sources
@@ -72,6 +73,15 @@ def as_timestamp(value: Any) -> str | None:
     if isinstance(value, str) and _DATE.match(value.strip()):
         return value.strip()
     return None
+
+
+def as_cutoff(value: Any, tz: str | None) -> str | None:
+    """A deadline as a timestamp. A day without a time lasts until that day ends in `tz` (the zone of its
+    source), so the store closes the call when the source does, not at 00:00 UTC of its last day."""
+    stamp = as_timestamp(value)
+    if stamp and len(stamp) == 10:
+        return datetime.combine(date.fromisoformat(stamp), time.max, ZoneInfo(tz or "Europe/Brussels")).isoformat()
+    return stamp
 
 
 def is_date_field(field: str) -> bool:
@@ -151,9 +161,10 @@ def record_row(record: NormalizedRecord, source: str, fetched_at: str) -> tuple[
     raw = record.raw if isinstance(record.raw, dict) else {"_raw": record.raw}
     raw_sha = sha256_text(canonical_json(raw))
     details = record.details or {}
-    cutoffs = [as_timestamp(v) for v in details.get("deadline_dates") or [] if as_timestamp(v)]
+    tz = details.get("deadline_timezone")
+    cutoffs = [as_cutoff(v, tz) for v in details.get("deadline_dates") or [] if as_timestamp(v)]
     if not cutoffs and as_timestamp(record.deadline_date):
-        cutoffs = [as_timestamp(record.deadline_date)]
+        cutoffs = [as_cutoff(record.deadline_date, tz)]
     row = {
         "source": source,
         "natural_key": record.natural_key,
@@ -171,7 +182,7 @@ def record_row(record: NormalizedRecord, source: str, fetched_at: str) -> tuple[
         "funding_amount": as_number(record.funding_amount),
         "currency": str(details.get("currency") or "EUR"),
         "start_date": as_timestamp(record.start_date),
-        "deadline_date": as_timestamp(record.deadline_date),
+        "deadline_date": as_cutoff(record.deadline_date, tz),
         "deadline_dates": cutoffs or None,
         "source_url": record.source_url or "",
         "source_updated_at": as_timestamp(record.source_updated_at),

@@ -75,6 +75,16 @@ class TestBuildCard:
                          "EUR 20,000,000", "https://ec.europa.eu/topic-details"):
             assert expected in card
 
+    def test_card_without_a_deadline_says_so_and_the_description_holds_the_note(self):
+        """The note on where the dates are travels with the text it points to"""
+        record = call(deadline_date=None)
+        assert "Deadline: not stated" in build_card(record)
+        assert "not checked against a deadline" in build_card(record)
+        assert "not checked against a deadline" not in build_card(record.model_copy(
+            update={"deadline_date": "2027-01-20"}))
+        assert build_context(record, "explain_call").text.count("No deadline field") == 1
+        assert "No deadline field" not in build_context(record, "find_calls").text
+
     def test_card_labels_a_verified_call_total_on_a_topic_as_call_level(self):
         """A topic value verified as the call total is not presented as the topic's own budget"""
         record = call(funding_amount=21_000_000, details={

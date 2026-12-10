@@ -2,7 +2,7 @@
 Config-driven extraction of fields from converted documents, plus the rules that
 decide what a document value may do to a record.
 
-Families come from the source's document_fields.yaml. Extraction only ever *proposes*
+Families come from the source's `document_fields`. Extraction only ever *proposes*
 values with verbatim evidence; `merge_extractions` decides: fill empty fields (with
 provenance); replace an existing numeric value ONLY when the document is demonstrably
 better (the API value is a call total repeated on every topic, or the document was
@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
 
 from external_sources.projects.common.documents.sections import (
     clean_text,
@@ -29,6 +28,7 @@ from external_sources.projects.common.documents.sections import (
 from external_sources.projects.common.extraction.amounts import EUR_AMOUNT, parse_eur
 from external_sources.projects.common.extraction.dates import parse_deadline
 from external_sources.projects.common.record import NormalizedRecord
+from external_sources.projects.common.yamlfile import label, read_yaml
 
 _PARSERS = ("eur", "text", "topic_table", "date", "eur_breakdown")
 _PAGE = re.compile(r"^<!-- page (\d+) -->", re.MULTILINE)
@@ -95,10 +95,9 @@ class Extraction:
     page: int | None = None
 
 
-def load_families(path: str | Path) -> dict[str, Family]:
-    """Load and validate the families YAML; raises ValueError when malformed."""
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+def load_families(source: str | Path | dict[str, Any]) -> dict[str, Family]:
+    """Load and validate the families (a YAML file or a loaded section); raises ValueError when malformed."""
+    data, path = read_yaml(source), label(source)
     if not isinstance(data, dict) or not isinstance(data.get("families"), dict):
         raise ValueError(f"{path}: expected a top-level 'families' mapping")
     families: dict[str, Family] = {}

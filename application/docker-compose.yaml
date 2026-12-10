@@ -105,7 +105,7 @@ services:
   rag_calls:
     image: ${CALLS_IMAGE:?CALLS_IMAGE must be defined}
     build:
-      context: ./RAG_CALLS
+      context: ../external_sources/projects/rag_calls
       additional_contexts:
         external_sources: ../external_sources
       args:

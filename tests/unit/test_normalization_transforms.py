@@ -375,3 +375,24 @@ class TestEpochMs:
     def test_is_registered_as_date_producing(self):
         """The audit's date check relies on the produces_date flag"""
         assert t.is_date_producer("epoch_ms")
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("19 janeiro 2027 (17h)", "2027-01-19T17:00:00+00:00"),
+    ("1 julho 2026 (17h30)", "2026-07-01T16:30:00+00:00"),
+    ("Prazo de submissão 16/02/2027", "2027-02-16"),
+    ("16/02/2027 (17h)", "2027-02-16T17:00:00+00:00"),
+    ("19 janeiro 2027 (17h); resultados 30/06/2027", "2027-01-19T17:00:00+00:00"),
+    ("2027-02-16", "2027-02-16"),
+    ("A anunciar", None),
+])
+def test_date_text_reads_written_dates_in_the_source_zone(value, expected):
+    assert t.get_transform("date_text")(value, {"tz": "Europe/Lisbon"}) == expected
+
+
+def test_local_datetime_converts_a_naive_local_time_to_utc():
+    convert, ctx = t.get_transform("local_datetime"), {"tz": "Europe/Lisbon"}
+    assert convert("2026-07-30T18:00:00", ctx) == "2026-07-30T17:00:00+00:00"
+    assert convert("2026-12-30T18:00:00.46", ctx) == "2026-12-30T18:00:00+00:00"
+    assert convert("2027-06-30", ctx) == "2027-06-30"  # a bare date is not moved to the previous day
+    assert convert("soon", ctx) is None

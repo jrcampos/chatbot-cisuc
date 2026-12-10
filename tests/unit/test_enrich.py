@@ -8,7 +8,7 @@ import pytest
 
 from external_sources.core.documents.store import DocumentStore
 from external_sources.projects.common.documents.pipeline import CallDocument
-from external_sources.projects.common.enrich import Enricher
+from external_sources.projects.common.enrich import FALLBACK_CHARS, FALLBACK_SECTION, Enricher
 from external_sources.projects.common.extraction.fields import load_families
 from external_sources.projects.common.record import NormalizedRecord
 from tests.unit.eu_portal import DOCUMENT_FIELDS
@@ -359,11 +359,22 @@ class TestEnricherProfiles:
 
         assert record.description and record.details["call_budget_eur"] == 4_000_000
 
-    def test_empty_family_list_reads_nothing(self, tmp_path):
-        """A profile with no families for the role extracts nothing"""
+    def test_empty_family_list_keeps_only_the_start_of_the_call_document(self, tmp_path):
+        """No family reads the document: no rule field, but the call keeps the document's text as its
+        description, labelled as such"""
         families, registry = stub_registry(tmp_path, [])
         pipeline = FakePipeline(tmp_path / "docs", {})
         pipeline.docs_by_key["SMP-FOOD-X"] = [fiche_doc(pipeline.store)]
+
+        record, _ = Enricher(pipeline, families, REQUIRED, profiles=registry, verifier=make_verifier()).enrich_record(call())
+
+        assert record.description and len(record.description) <= FALLBACK_CHARS
+        assert record.details["evidence"]["description"]["section"] == FALLBACK_SECTION
+        assert record.field_sources["description"].startswith("document")
+
+    def test_no_document_no_fallback(self, tmp_path):
+        families, registry = stub_registry(tmp_path, [])
+        pipeline = FakePipeline(tmp_path / "docs", {})
 
         record, _ = Enricher(pipeline, families, REQUIRED, profiles=registry, verifier=make_verifier()).enrich_record(call())
 

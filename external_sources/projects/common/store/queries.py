@@ -16,9 +16,12 @@ from external_sources.projects.common.record import NormalizedRecord
 
 DEFAULT_STATUSES = ("open", "forthcoming")
 MAX_LIMIT = 100
+# Records are indexed in their own language (migration 0004): a text query is tried in each.
+SEARCH_LANGUAGES = ("english", "portuguese")
 # Any-term match: the AND query of plainto_tsquery with every '&' turned into '|' (OR). Only the
 # server-side normalised lexemes are re-parsed, never the user's text.
-_ANY_TERMS = "to_tsquery('english', replace(plainto_tsquery('english', %(text)s)::text, '&', '|'))"
+_ANY_TERMS = "to_tsquery('{lang}', replace(plainto_tsquery('{lang}', %(text)s)::text, '&', '|'))"
+_ALL_TERMS = "websearch_to_tsquery('{lang}', %(text)s)"
 _ORDER = {
     "deadline": "r.next_deadline ASC NULLS LAST, r.natural_key",
     "relevance": "rank DESC, r.next_deadline ASC NULLS LAST, r.natural_key",
@@ -62,9 +65,9 @@ def build_call_query(q: CallQuery) -> tuple[str, dict[str, Any]]:
     where = ["r.status = ANY(%(statuses)s)"]
     rank = "0::real"
     if q.text:
-        tsq = _ANY_TERMS if q.text_any else "websearch_to_tsquery('english', %(text)s)"
-        where.append(f"r.search_tsv @@ {tsq}")
-        rank = f"ts_rank_cd(r.search_tsv, {tsq})"
+        tsqs = [(_ANY_TERMS if q.text_any else _ALL_TERMS).format(lang=lang) for lang in SEARCH_LANGUAGES]
+        where.append("(" + " OR ".join(f"r.search_tsv @@ {tsq}" for tsq in tsqs) + ")")
+        rank = "GREATEST(" + ", ".join(f"ts_rank_cd(r.search_tsv, {tsq})" for tsq in tsqs) + ")"
         params["text"] = q.text
     if q.identifier:
         where.append("(lower(r.natural_key) = lower(%(ident)s) OR lower(r.call_identifier) = lower(%(ident)s))")

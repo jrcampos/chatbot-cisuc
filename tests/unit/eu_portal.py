@@ -1,20 +1,23 @@
-"""The EU Funding & Tenders plugin's config, for tests that run the shared code with real rules."""
+"""The EU Funding & Tenders plugin's source.yaml sections, for tests that run the shared code with real rules."""
 
+from external_sources.projects.common.registry import package_config, sources
 from external_sources.projects.common.verification import Verifier, load_verification_policy
-from external_sources.projects.eu_funding_tenders import CONFIG_DIR, source_page, topic_page_url
+from external_sources.projects.eu_funding_tenders.client import source_page, topic_page_url
 
-PROGRAMMES = CONFIG_DIR / "programmes.yaml"
-PROFILES = CONFIG_DIR / "programme_profiles.yaml"
-DOCUMENT_POLICY = CONFIG_DIR / "document_policy.yaml"
-DOCUMENT_FIELDS = CONFIG_DIR / "document_fields.yaml"
-QUALITY_POLICY = CONFIG_DIR / "quality_policy.yaml"
-VERIFICATION_POLICY = CONFIG_DIR / "verification_policy.yaml"
-VERDICTS = CONFIG_DIR / "verification_verdicts.yaml"
+SOURCE_YAML = package_config("eu_funding_tenders")
+_INFO = sources()["ft_portal"]
+PROGRAMMES = _INFO.section("programmes")
+PROFILES = _INFO.section("programme_profiles")
+DOCUMENT_POLICY = _INFO.section("document_policy")
+DOCUMENT_FIELDS = _INFO.section("document_fields")
+QUALITY_POLICY = _INFO.section("quality_policy")
+VERIFICATION_POLICY = _INFO.section("verification_policy")
+VERDICTS = _INFO.section("verification_verdicts")
 
-__all__ = ["CONFIG_DIR", "source_page", "topic_page_url", "verifier"]
+__all__ = ["source_page", "topic_page_url", "verifier"]
 
 
 def verifier(policy=None, **kwargs) -> Verifier:
     """A Verifier with the portal's programme catalogue and topic pages."""
-    return Verifier(policy or load_verification_policy(VERIFICATION_POLICY), programmes_path=PROGRAMMES,
+    return Verifier(policy or load_verification_policy(VERIFICATION_POLICY), programmes=PROGRAMMES,
                     source_page=source_page, **kwargs)

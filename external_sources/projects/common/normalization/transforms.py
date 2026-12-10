@@ -18,10 +18,12 @@ import warnings
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 
 from external_sources.core.documents import convert
+from external_sources.projects.common.extraction.dates import parse_deadline
 
 Transform = Callable[..., Any]
 _REGISTRY: dict[str, Transform] = {}
@@ -218,6 +220,43 @@ def iso_datetime(value: Any, ctx: dict[str, Any]) -> str | None:
         except (ValueError, OverflowError):
             return None
     return None
+
+
+@transform("local_datetime", produces_date=True)
+def local_datetime(value: Any, ctx: dict[str, Any]) -> str | None:
+    """A naive date/datetime string in the source's zone (ctx `tz`) -> ISO-8601 UTC; a bare date stays YYYY-MM-DD."""
+    text = str(value).strip()
+    for fmt in _DATETIME_FORMATS:
+        try:
+            parsed = datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        if fmt == "%Y-%m-%d":
+            return parsed.date().isoformat()
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=ZoneInfo(ctx.get("tz", "Europe/Brussels")))
+        return parsed.astimezone(UTC).replace(microsecond=0).isoformat()
+    return None
+
+
+@transform("date_text", produces_date=True)
+def date_text(value: Any, ctx: dict[str, Any]) -> str | None:
+    """
+    The first date written in `value`, read in the source's zone (ctx `tz`): '19 janeiro 2027 (17h)' or
+    '16/02/2027 17:00' -> ISO-8601 UTC; a date without a time ('2027-02-16') -> YYYY-MM-DD.
+    """
+    return parse_deadline(str(value), tz=ctx.get("tz", "Europe/Brussels"))
+
+
+@transform("number")
+def number(value: Any, ctx: dict[str, Any]) -> float | None:
+    """A numeric string ('2000000', '91800.50') as a float; None when empty or not a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(str(value).strip().replace(",", ""))
+    except ValueError:
+        return None
 
 
 @transform("map")

@@ -101,10 +101,13 @@ class TestRagClientForCalls:
 
 @pytest.fixture
 def calls_api(monkeypatch):
-    """application/RAG_CALLS/script.py with its own `retrieval` module (RAG_CISUC has one too)."""
-    retrieval = _load_without_model("rag_calls_retrieval_api", REPO_ROOT / "application" / "RAG_CALLS" / "retrieval.py")
+    """external_sources/projects/rag_calls/script.py with its own `retrieval` module (RAG_CISUC has one too)."""
+    retrieval = _load_without_model("rag_calls_retrieval_api", REPO_ROOT / "external_sources" / "projects" / "rag_calls" / "retrieval.py")
     monkeypatch.setitem(sys.modules, "retrieval", retrieval)
-    script = load("rag_calls_script", REPO_ROOT / "application" / "RAG_CALLS" / "script.py")
+    spec = importlib.util.spec_from_file_location("rag_calls_script", REPO_ROOT / "external_sources" / "projects" / "rag_calls" / "script.py")
+    script = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "rag_calls_script", script)  # as an import does: pydantic resolves its models here
+    spec.loader.exec_module(script)
     return script
 
 
@@ -136,3 +139,35 @@ class TestCallsApi:
         with TestClient(calls_api.app) as client:
             response = client.get("/health")
         assert response.status_code == 200 and response.json()["status"] == "ok"
+
+
+class TestCallsApiLimits:
+    def test_a_long_question_is_trimmed_not_rejected(self, calls_api, monkeypatch):
+        """The Orchestrator sends the user's whole question: a long one is searched by its start, never a 422"""
+        seen = []
+        monkeypatch.setattr(calls_api, "get_relevant_calls", lambda query, top_k: seen.append(query) or [])
+        with TestClient(calls_api.app) as client:
+            response = client.post("/query", json={"query": "quantum " * 300, "top_k": 3})
+        assert response.status_code == 200
+        assert len(seen[-1]) == calls_api.MAX_QUERY_CHARS and seen[-1] == ("quantum " * 300)[:calls_api.MAX_QUERY_CHARS]
+
+    def test_a_failed_warm_up_is_retried_by_the_next_health_check(self, calls_api, monkeypatch):
+        """A transient failure at start (the database not answering yet) must not leave the service down for good"""
+        class Conn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+        calls = []
+
+        def flaky(query, top_k):
+            calls.append(query)
+            if len(calls) == 1:
+                raise ConnectionError("database not ready yet")
+            return []
+        monkeypatch.setattr(calls_api, "get_relevant_calls", flaky)
+        monkeypatch.setattr(calls_api, "connect_reader", Conn)
+        monkeypatch.setattr(calls_api, "source_freshness", lambda conn: [{"source": "fct"}])
+        with TestClient(calls_api.app) as client:
+            assert client.get("/health").status_code == 200

@@ -5,7 +5,7 @@ This module implements the primary coordination layer for the RAG system.
 It handles:
 - Model pre-warming during startup (lifespan management).
 - Natural language query normalization and keyword extraction (via Fast SLM).
-- Source routing (CISUC knowledge base and/or EU funding calls) from the same SLM call.
+- Source routing (CISUC knowledge base and/or EU and Portuguese funding calls) from the same SLM call.
 - Coordination with the RAG APIs (RAG_CISUC, RAG_CALLS) for document retrieval.
 - Streaming response generation using Heavy LLM and LangChain.
 """
@@ -129,7 +129,7 @@ system_prompt = (
     "Only if the context does not contain the answer, say 'I'm sorry, but I don't have that information in my current database.' Do NOT hallucinate or invent answers.\n"
     "Be professional, clear, and helpful. You can answer in Portuguese or English, depending on the language of the prompt.\n"
     "Today's date is {today}.\n"
-    "When you mention an EU funding call, give its identifier, status and deadline, and cite the URL from its Sources. "
+    "When you mention a funding call, give its identifier, status and deadline, and cite the URL from its Sources. "
     "Only present calls that appear in the context; never invent identifiers, budgets or dates. If sources disagree "
     "on a value, say so and give the range.\n\n"
     "Context:\n{context}"

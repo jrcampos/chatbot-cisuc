@@ -1,7 +1,7 @@
-# External Sources — EU funding calls
+# External Sources — funding calls (EU and Portugal)
 
-Extraction of **open and forthcoming EU funding calls** into a Postgres + pgvector store,
-read by the chatbot through the `RAG_CALLS` retrieval service (`application/RAG_CALLS/`), the same
+Extraction of **open and forthcoming funding calls** (EU and Portuguese) into a Postgres + pgvector store,
+read by the chatbot through the `RAG_CALLS` retrieval service (`projects/rag_calls/`), the same
 way CISUC's own data is read through `RAG_CISUC` from ChromaDB. Nothing here runs on the request
 path: the loader (`calls_ingest`) runs once per deployment.
 
@@ -23,8 +23,9 @@ external_sources/
     documents/              PDF/DOCX/HTML -> Markdown (convert.py), storage by content hash (store.py)
   projects/                 the projects plugin: funding calls
     common/                 shared by every project source
-      registry.py           discovers the sources (SOURCES of every package below)
+      registry.py           discovers the sources (the source.yaml of every folder below)
       record.py             NormalizedRecord: one call or project in a common shape
+      source.py             SpecSource: base of the sources mapped by one field spec per payload shape
       normalization/        field-spec engine (raw payload -> NormalizedRecord)
       documents/            call documents: link discovery, roles, programme profiles, fetch policy
       extraction/           fields read from call documents (budgets, deadlines; families in YAML)
@@ -34,26 +35,38 @@ external_sources/
       context.py            the text block the chatbot reads per call
       quality.py            required fields, coverage gates, alerts
       store/                Postgres + pgvector: migrations, runner, loader, read API
-      config/               store_policy.yaml, context_blocks.yaml
+      yamlfile.py           YAML reader shared by every config loader (duplicate keys are errors)
+      config/               store_policy.yaml, context_blocks.yaml, source_defaults.yaml (policies a source omits)
+    rag_calls/              the RAG_CALLS service: retrieval API, its image, the one-shot loader (ingest.sh)
     eu_funding_tenders/     one source package: the EU Funding & Tenders Portal
-      __init__.py           its sources (ft_portal, ft_cascade, ft_europeaid)
+      source.yaml           its sources (ft_portal, ft_cascade, ft_europeaid), field specs, programmes,
+                            document rules, quality, verification
       client.py             search-API access shared by its pipelines
       topics.py, cascade.py, external_action.py   one pipeline per call type
       detail.py             per-call detail endpoint
       transforms.py         field transforms of its payload
-      config/               field specs, programmes, document rules, quality, verification
+    fct/                    FCT open and scheduled calls (listing + call pages) + announced ones (annual calendar PDF)
+    portugal2030/           Portugal 2030 avisos: open/scheduled + planned, research objectives only (`scope`)
+    eea_grants/             EEA and Norway Grants calls in Portugal (eeagrants.org call pages)
+    era_learn/              ERA-NET / partnership joint calls open to research organisations (era-learn.eu)
+    pt_funders/             funders' own call pages (`sites`): MIT, CMU, UT Austin Portugal; FLAD
 ```
+
+Portuguese sources set `details.language = "pt"`: their records are full-text indexed with the
+Portuguese configuration (migration 0004) and every text query is matched in English and Portuguese.
 
 `core/` never imports `projects/`, the shared code in `projects/common/` never imports a source
 package, and no source package imports another (`tests/unit/test_plugin_layout.py`).
+Every source folder is code plus one `source.yaml`, with no `__init__.py` or config folder of its own.
+`rag_calls/` is a service folder (no `source.yaml`), not a source: the registry ignores it.
 
 ## Three layers per call
 
 | Layer | What | Where |
 |---|---|---|
-| 1. Search API | one pipeline per call type; a declarative field spec maps every raw key | source package, `config/fields_*.yaml` |
+| 1. Search API | one pipeline per call type; a declarative field spec maps every raw key | source package, `source.yaml` `specs` |
 | 2. Detail endpoint | richer per-item JSON, only fills what layer 1 left empty | source package (`detail.py` for the portal) |
-| 3. Linked documents | call fiches, work programmes (PDF/DOCX/HTML -> Markdown); fields read by declarative extraction families chosen per programme | `core/documents/` (conversion), `projects/common/documents/`, `projects/common/extraction/`, the source's `programme_profiles.yaml`, `document_fields.yaml` |
+| 3. Linked documents | call fiches, work programmes (PDF/DOCX/HTML -> Markdown); fields read by declarative extraction families chosen per programme | `core/documents/` (conversion), `projects/common/documents/`, `projects/common/extraction/`, the source's `programme_profiles`, `document_fields` |
 
 Values from all layers are cross-checked (`projects/common/verification.py`): agreeing values are
 corroborated, disagreeing numbers and dates are kept as ranges with every value and its source,
@@ -63,9 +76,9 @@ Every pipeline isolates failures per page and per record (`collect()` returns re
 their raw payloads, and partial reasons) and records unknown raw keys as `schema_drift` gaps.
 
 **Per-programme formats are configuration, not code.** A programme profile
-(`programme_profiles.yaml` of the source) says which documents of its calls matter (classify rules
+(`programme_profiles` of the source) says which documents of its calls matter (classify rules
 by URL, host and link text), which hosts are never fetched, and which extraction families read each
-document role. A family (`document_fields.yaml`) is a set of section headings / anchors and field
+document role. A family (`document_fields`) is a set of section headings / anchors and field
 rules (`text`, `eur`, dates, tables). A programme using a known call-fiche template needs one
 profile line; a new document format needs a new family.
 
@@ -74,7 +87,7 @@ The sources and their specifics: `projects/eu_funding_tenders/README.md`.
 ## Layer 1: field specs (search API -> NormalizedRecord)
 
 Each pipeline's raw payload is normalized by a declarative **field spec**: one
-YAML file per pipeline in its source's `config/` (e.g. `fields_topics.yaml`),
+entry per pipeline under `specs:` in its source's `source.yaml` (e.g. `specs.topics`),
 loaded with `projects.common.normalization.load_spec` and set on the plugin as `field_spec`.
 
 Spec format:
@@ -124,7 +137,7 @@ passed becomes `closed`; the source's own label is kept in
   headings, paragraphs, table rows. Other zip archives are `unsupported_type`.
 - europa.eu document landing pages ("Download (996 KB - PDF)"): for call-specific and
   programme-level roles the download link is followed once, same host only
-  (`document_policy.yaml: follow_download_text_patterns`); stored metadata keeps `resolved_url`.
+  (`document_policy: follow_download_text_patterns`); stored metadata keeps `resolved_url`.
 - Families can be anchored on the topic id (`anchored`), on a heading (`anchor.by_heading`, e.g.
   the EIC work programme: one rule per EIC call type) or on the CALL id (`call_anchored`, `{CALL}`
   in the pattern: Horizon WP call rows `HORIZON-MSCA-2026-DN-01 628.03` and call blocks
@@ -133,7 +146,7 @@ passed becomes `closed`; the source's own label is kept in
 
 ## Verification, value ranges and sources
 
-Every enriched record carries (see the source's `verification_policy.yaml`,
+Every enriched record carries (see the source's `verification_policy`,
 `projects/common/verification.py`, `projects/common/sources.py`):
 
 - `details.verification[field]` for title, description, funding_amount, topic/call budgets,
@@ -159,7 +172,7 @@ Every enriched record carries (see the source's `verification_policy.yaml`,
 ## The store (Postgres + pgvector)
 
 ```
- per source (every SOURCES entry) — one failing source never stops the rest
+ per source (every entry of a `sources` list) — one failing source never stops the rest
  collect ──► fetched.json ──► enrich (detail, documents, verification) ──► enriched.jsonl
                      └──► batch.json (spool) ──► loader ──► Postgres
  Postgres  extsrc.*  (writer)                                current.*  (read-only chatbot role)
@@ -185,7 +198,7 @@ In the application stack (`./scripts/run-application.sh up-build`) four services
 - `calls_db` — pgvector image; `projects/common/store/init/01-reader-role.sh` creates the read-only login (with
   `EXTSRC_DB_READER_STATEMENT_TIMEOUT_MS`) on the first start of an empty volume.
 - `calls_migrate` — one-shot `store migrate`; `rag_calls` and `calls_ingest` start only after it succeeds.
-- `calls_ingest` — one-shot load on every `up` (`application/RAG_CALLS/ingest.sh`): `store run --all`,
+- `calls_ingest` — one-shot load on every `up` (`projects/rag_calls/ingest.sh`): `store run --all`,
   `store embed --records-only`, `store status`, then it exits.
 - `rag_calls` — the retrieval API (same image).
 
@@ -254,15 +267,21 @@ automatically when a later run loads or fetches the item.
 ## How to add a source
 
 1. Check the licence/terms first (no scraping behind challenges, robots.txt honoured).
-2. Create a package `projects/<source>/` with:
-   - the plugin (`SourcePlugin` in `core/base.py`): fill `self.failures` / `self.partial_reasons`
-     instead of raising, check `self.stop_requested()` between pages;
-   - `config/` with its field spec(s) (any source-specific transforms under `transform_modules`),
-     `quality_policy.yaml`, `programmes.yaml`, `programme_profiles.yaml`, `document_fields.yaml`,
-     `document_policy.yaml` and `verification_policy.yaml`;
-   - `__init__.py` with `SOURCES = [SourceInfo(...)]` (`projects/common/registry.py`): builder,
-     licence, attribution, config folder, record kind and, when it has them, its page link and
-     programme id. Nothing outside the package changes: `store run --all` discovers it.
+2. A funder with only web pages of calls needs no package: add it to `sites` in `pt_funders/source.yaml`.
+   Otherwise create a folder `projects/<source>/` with:
+   - the plugin (`SourcePlugin` in `core/base.py`, or `SpecSource` in `projects/common/source.py`
+     for pages or JSON mapped by a field spec): fill `self.failures` / `self.partial_reasons`
+     instead of raising, check `self.stop_requested()` between pages; leave nothing out silently:
+     `self.skip(reason)` for an item dropped on a field (closed, duplicate), `self.keep(rule, ok)` for
+     a rule on its content (counts go to the run's `stats.skipped`; a content rule that rejects all
+     of 5+ items makes the run partial, so an outdated rule never expires stored records);
+   - `source.yaml` (format in `projects/common/registry.py`): `sources` (name, plugin class,
+     record kind, description, licence, attribution, base_url and, when it has them, `source_page`
+     and `programme_id`), `specs` (its field specs; source-specific transforms under
+     `transform_modules`), and only the policies it changes: `programmes`, `programme_profiles`,
+     `document_fields`, `document_policy`, `verification_policy`, `verification_verdicts` and
+     `quality_policy` default to `projects/common/config/source_defaults.yaml`.
+     Nothing outside the folder changes: `store run --all` discovers it.
 3. Tests: `tests/unit/test_<source>_plugin.py` with a recorded fixture, then
    `store run --source <name> --limit 5` in a dev stack.
 

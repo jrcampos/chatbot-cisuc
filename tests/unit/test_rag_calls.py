@@ -1,5 +1,5 @@
 """
-Unit tests for the RAG_CALLS retrieval engine (application/RAG_CALLS/retrieval.py) and the
+Unit tests for the RAG_CALLS retrieval engine (external_sources/projects/rag_calls/retrieval.py) and the
 Orchestrator's source routing (application/Orchestrator/routing.py). No database, no model:
 the store reads are replaced by fakes.
 """
@@ -57,7 +57,7 @@ def _load_without_model(name, path):
 
 
 # RAG_CISUC also has a `retrieval` module: load this one under its own name.
-rc = _load_without_model("rag_calls_retrieval", REPO_ROOT / "application" / "RAG_CALLS" / "retrieval.py")
+rc = _load_without_model("rag_calls_retrieval", REPO_ROOT / "external_sources" / "projects" / "rag_calls" / "retrieval.py")
 
 from routing import CALLS, CISUC, build_context, calls_key, cisuc_key, combinar, intercalar_resultados, parse_targets  # noqa: E402
 
@@ -237,9 +237,9 @@ class TestInterleave:
 class TestBuildContext:
     def test_sections_per_source(self):
         text = build_context([{"text": "cisuc chunk"}], [{"text": "call block"}], (CISUC, CALLS))
-        assert text.index("### CISUC knowledge base") < text.index("cisuc chunk") < text.index("### EU funding calls")
+        assert text.index("### CISUC knowledge base") < text.index("cisuc chunk") < text.index("### Funding calls")
         assert "call block" in text
 
     def test_empty_calls_says_so(self):
         assert "no matching open or forthcoming funding calls" in build_context([], [], (CALLS,))
-        assert "EU funding calls" not in build_context([{"text": "x"}], [], (CISUC,))
+        assert "Funding calls" not in build_context([{"text": "x"}], [], (CISUC,))

@@ -1,7 +1,7 @@
 """
 Programme profiles: how each programme of a source documents its calls.
 
-Loaded from the source's programme_profiles.yaml and validated against its programme catalogue
+Loaded from the source's `programme_profiles` and validated against its programme catalogue
 (a profile for an unknown programme is an error; a programme without one uses the defaults).
 A profile carries the document-role classify rules, URL skip patterns, and which
 extraction families read each document role.
@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import yaml
+
+from external_sources.projects.common.yamlfile import label, read_yaml
 
 FAMILY_ROLES = ("call_specific", "programme_level")
 RULE_ROLES = ("call_specific", "programme_level", "boilerplate", "other", "ignore")
@@ -121,14 +122,12 @@ def _rule(raw: Any, where: str) -> ClassifyRule:
 
 
 def load_profiles(
-    profiles_path: str | Path,
-    programmes_path: str | Path,
+    profiles_source: str | Path | dict[str, Any],
+    programmes_source: str | Path | dict[str, Any],
 ) -> ProfileRegistry:
-    """Load and validate the profiles; raises ValueError when malformed or incomplete."""
-    with open(profiles_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    with open(programmes_path, encoding="utf-8") as f:
-        programmes = (yaml.safe_load(f) or {}).get("programmes") or {}
+    """Load and validate the profiles (YAML files or loaded sections); raises ValueError when malformed."""
+    data, profiles_path = read_yaml(profiles_source), label(profiles_source)
+    programmes = (read_yaml(programmes_source) or {}).get("programmes") or {}
     if not isinstance(data, dict):
         raise ValueError(f"{profiles_path}: top level must be a mapping")
     unknown_top = set(data) - {"defaults", "profiles"}

@@ -129,9 +129,9 @@ class TestPolicyLoading:
         assert "details.call_budget_eur" in policy["required_any"]["budget"]
 
     def test_unknown_plugin_raises(self):
-        """Asking for a plugin without a policy is an error"""
+        """Asking for a plugin without a policy, and with no `default` one, is an error"""
         try:
-            load_quality_policy("nope", QUALITY_POLICY)
+            load_quality_policy("nope", {"ft_portal": QUALITY_POLICY["ft_portal"]})
         except KeyError as exc:
             assert "nope" in str(exc)
         else:

@@ -1,5 +1,5 @@
 """
-Transforms of the portal payload shared by the three field specs (config/fields_*.yaml).
+Transforms of the portal payload shared by the three field specs (source.yaml's `specs`).
 
 Registered into the shared transform registry on import: each spec lists this module under
 `transform_modules`, so loading the spec imports it before its steps are validated.
@@ -381,14 +381,3 @@ def ft_grant_types(value: Any, ctx: dict[str, Any]) -> list[dict[str, str]] | No
         if entry:
             out.append(entry)
     return out or None
-
-
-@transform("number")
-def number(value: Any, ctx: dict[str, Any]) -> float | None:
-    """A numeric string ('2000000', '91800.50') as a float; None when empty or not a number."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        return float(str(value).strip().replace(",", ""))
-    except ValueError:
-        return None

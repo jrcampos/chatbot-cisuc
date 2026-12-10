@@ -1,6 +1,6 @@
-# One image for the EU funding calls: the retrieval API (default command) and the scheduled
+# One image for the funding calls (EU and Portugal): the retrieval API (default command) and the scheduled
 # loader (ingest.sh). The external_sources package comes from the `external_sources` build
-# context (see application/docker-compose.yaml).
+# context (see application/docker-compose.yaml); this folder is the image's own build context.
 
 FROM python:3.12-slim
 

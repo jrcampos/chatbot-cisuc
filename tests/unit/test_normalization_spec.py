@@ -395,6 +395,29 @@ fields:
                          {"record_type": "call", "now": NOW})
         assert out["fields"]["status"] == "closed"
 
+    def test_derive_status_keeps_a_day_deadline_open_until_the_day_ends(self, tmp_path):
+        """A deadline without a time closes when that day ends in the source's zone"""
+        spec = load_spec(write_spec(Path(tempfile.mkdtemp()), """
+source: test
+timezone: Europe/Lisbon
+finalizers: [derive_status]
+fields:
+  state: [{to: status, parse: [first]}]
+  due: [{to: deadline_date, parse: [first, date_text]}]
+"""))
+
+        def status(now):
+            out = apply_spec(spec, {"state": ["open"], "due": ["2020-07-01"]}, {"record_type": "call", "now": now})
+            return out["fields"]["status"]
+        assert status(datetime(2020, 7, 1, 22, 30, tzinfo=UTC)) == "open"  # 23:30 in Lisbon
+        assert status(datetime(2020, 7, 1, 23, 1, tzinfo=UTC)) == "closed"  # past midnight in Lisbon
+        out = apply_spec(spec, {"state": ["open"], "due": ["2020-07-01"]}, {"record_type": "call", "now": NOW})
+        assert out["details"]["deadline_timezone"] == "Europe/Lisbon"  # the store closes it in the same zone
+
+    def test_an_unknown_timezone_is_a_spec_error(self):
+        with pytest.raises(SpecError, match="unknown timezone"):
+            load_spec(write_spec(Path(tempfile.mkdtemp()), "timezone: Europe/Lisboa\nfields:\n  x: {ignore: y}\n"))
+
     def test_derive_status_handles_malformed_deadline_gracefully(self):
         """derive_status leaves status untouched if deadline can't be parsed"""
         from external_sources.projects.common.normalization.spec import derive_status

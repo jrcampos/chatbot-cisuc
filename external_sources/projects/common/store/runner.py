@@ -339,7 +339,8 @@ class Runner:
         if isinstance(saved, dict) and "records" in saved:
             logger.info("resume: using the fetched checkpoint (%d records)", len(saved["records"]))
             outcome = FetchOutcome([NormalizedRecord.model_validate(r) for r in saved["records"]],
-                                   [Failure(**f) for f in saved.get("failures", [])], saved.get("partial_reasons", []))
+                                   [Failure(**f) for f in saved.get("failures", [])], saved.get("partial_reasons", []),
+                                   saved.get("skipped", {}))
             return outcome, saved["fetched_at"]
         run.set_source_state(self.writer, source, "collecting", started_at=started)
         plugin = self.plugin_factory(source, self)
@@ -350,11 +351,12 @@ class Runner:
             raise StopRequested()
         if self.options.limit:
             outcome.records = outcome.records[: self.options.limit]
-        logger.info("collected %d records, %d failures, partial=%s", len(outcome.records), len(outcome.failures),
-                    bool(outcome.partial_reasons), extra={"event": "collected", "count": len(outcome.records)})
+        logger.info("collected %d records, %d failures, partial=%s, skipped %s", len(outcome.records),
+                    len(outcome.failures), bool(outcome.partial_reasons), outcome.skipped or "none",
+                    extra={"event": "collected", "count": len(outcome.records)})
         self.writer.write_json(path, {"fetched_at": fetched_at, "records": [r.model_dump() for r in outcome.records],
                                       "failures": [asdict(f) for f in outcome.failures],
-                                      "partial_reasons": outcome.partial_reasons})
+                                      "partial_reasons": outcome.partial_reasons, "skipped": outcome.skipped})
         run.set_source_state(self.writer, source, "fetched", records=len(outcome.records))
         return outcome, fetched_at
 
@@ -417,6 +419,7 @@ class Runner:
                  "documents_total": len({d.get("url") for d in docs}),
                  "documents_failed": len({d.get("url") for d in docs if d.get("status") in FAILED_DOC_STATUSES}),
                  "failures_by_stage": _count(f.stage for f in failures),
+                 "skipped": outcome.skipped,
                  "checkpoint_disabled": self.writer.disabled_reason,
                  "breakers": self.breakers.snapshot()}
         batch = LoadBatch(source, run.run_id, run_started_at, fetched_at, [r.model_dump() for r in records],
@@ -454,18 +457,18 @@ def default_enricher_factory(source: str, runner: Runner) -> Any:
     from external_sources.projects.common.enrich import Enricher
     from external_sources.projects.common.extraction.fields import load_families
     from external_sources.projects.common.quality import load_quality_policy
-    from external_sources.projects.common.verification import Verifier, load_verification_policy
+    from external_sources.projects.common.verification import Verifier, load_verdicts, load_verification_policy
 
     info = sources()[source]
-    config = info.config_dir
+    section = info.section
     store = DocumentStore(runner.work / "documents")
-    profiles = load_profiles(config / "programme_profiles.yaml", config / "programmes.yaml")
-    pipeline: Any = DocumentPipeline(runner.fetcher, store, load_policy(config / "document_policy.yaml"), profiles) \
+    profiles = load_profiles(section("programme_profiles"), section("programmes"))
+    pipeline: Any = DocumentPipeline(runner.fetcher, store, load_policy(section("document_policy")), profiles) \
         if runner.options.documents else _NullPipeline(store)
-    quality = load_quality_policy(source, config / "quality_policy.yaml")
-    verifier = Verifier(load_verification_policy(config / "verification_policy.yaml"),
-                        programmes_path=config / "programmes.yaml", source_page=info.source_page)
-    return Enricher(pipeline, load_families(config / "document_fields.yaml"), list(quality["required_fields"]),
+    quality = load_quality_policy(source, section("quality_policy"))
+    verifier = Verifier(load_verification_policy(section("verification_policy")), programmes=section("programmes"),
+                        source_page=info.source_page, verdicts=load_verdicts(section("verification_verdicts")))
+    return Enricher(pipeline, load_families(section("document_fields")), list(quality["required_fields"]),
                     quality.get("required_any"), profiles, verifier=verifier)
 
 

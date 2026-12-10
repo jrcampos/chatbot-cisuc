@@ -6,20 +6,19 @@ acknowledgement of the source.
 
 | Source | File | Search type | What |
 |---|---|---|---|
-| `ft_portal` | `topics.py` | 1 | call topics of every programme: the ones in `config/programmes.yaml` plus a catch-all query for programmes not configured (labelled from the facet endpoint); uses the detail endpoint and the documents |
+| `ft_portal` | `topics.py` | 1 | call topics of every programme: the ones in `source.yaml`'s `programmes` plus a catch-all query for programmes not configured (labelled from the facet endpoint); uses the detail endpoint and the documents |
 | `ft_cascade` | `cascade.py` | 8 | cascade-funding calls launched by EU-funded projects; the texts are written by the projects and shown with attribution and the portal link |
 | `ft_europeaid` | `external_action.py` | 2 | EU external-action calls for proposals; the texts are the published documents |
 
-- `__init__.py` declares the three sources: licence, attribution, record kind, the topic page used
-  as first citable source, and the `frameworkProgramme` id used as programme key.
+- `source.yaml` declares the three sources (licence, attribution, record kind) and holds the field
+  specs (`topics`, `cascade`, `external_action`), the programme catalogue and detail endpoint
+  (`programmes`), the document rules (`programme_profiles`, `document_fields`, `document_policy`),
+  `quality_policy` and verification (`verification_policy`, `verification_verdicts`).
 - `client.py` is the search-API access the pipelines share: request format, paging, facet labels,
-  failure isolation, mapping a raw result through the pipeline's field spec, scope filter.
+  failure isolation, mapping a raw result through the pipeline's field spec, scope filter; and the
+  topic page (first citable source) and `frameworkProgramme` id (programme key) of a record.
 - `transforms.py` holds the transforms the three field specs share; pipeline-specific transforms
   live in the pipeline file.
-- `config/`: `fields_topics.yaml`, `fields_cascade.yaml`, `fields_external_action.yaml`, the
-  programme catalogue and detail endpoint (`programmes.yaml`), document rules
-  (`programme_profiles.yaml`, `document_fields.yaml`, `document_policy.yaml`), `quality_policy.yaml`
-  and verification (`verification_policy.yaml`, `verification_verdicts.yaml`).
 
 ## Field specs
 
@@ -40,5 +39,5 @@ acknowledgement of the source.
 ## Detail endpoint (topics only)
 
 The search payload of a topic can be empty or truncated. `detail.py` fetches the
-per-topic detail JSON (URL template and payload root in `config/programmes.yaml`, `detail:`; the F&T portal
+per-topic detail JSON (URL template and payload root in `source.yaml`'s `programmes.detail`; the F&T portal
 wants the lowercase identifier) through the same HTTP cache, and only fills what layer 1 left empty.

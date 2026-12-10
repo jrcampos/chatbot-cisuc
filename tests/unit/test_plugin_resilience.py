@@ -19,6 +19,7 @@ from external_sources.projects.common.record import NormalizedRecord
 from external_sources.projects.eu_funding_tenders.cascade import CascadePlugin
 from external_sources.projects.eu_funding_tenders.external_action import ExternalActionPlugin
 from external_sources.projects.eu_funding_tenders.topics import TopicsPlugin
+from tests.unit.eu_portal import PROGRAMMES
 
 NOW = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
 DATA = Path(__file__).parent / "data"
@@ -85,17 +86,17 @@ class Router:
 
 @pytest.fixture
 def two_programmes(tmp_path):
-    config = yaml.safe_load((Path(__file__).parents[2] / "external_sources/projects/eu_funding_tenders/config/programmes.yaml").read_text())
+    config = dict(PROGRAMMES)
     config["programmes"] = {"horizon": config["programmes"]["horizon"], "life": config["programmes"]["life"]}
     path = tmp_path / "programmes.yaml"
     path.write_text(yaml.safe_dump(config))
     return path
 
 
-def plugin_with(router, config_path, cls=TopicsPlugin, breaker_threshold=50, **kwargs):
+def plugin_with(router, programmes, cls=TopicsPlugin, breaker_threshold=50, **kwargs):
     http = RetryingHTTP(router, RetryPolicy(max_attempts=3, base_delay=0), sleep=lambda s: None,
                         breakers=BreakerRegistry(failure_threshold=breaker_threshold))
-    return cls(config_path=config_path, now=NOW, http=http, sleep=lambda s: None, **kwargs)
+    return cls(programmes=programmes, now=NOW, http=http, sleep=lambda s: None, **kwargs)
 
 
 HORIZON, LIFE = "43108390", "43252405"
@@ -226,7 +227,7 @@ class TestEuropeAid:
             return facet if url.endswith("/facet") else Resp(payload)
 
         http = RetryingHTTP(send, RetryPolicy(max_attempts=1), sleep=lambda s: None)
-        return ExternalActionPlugin(config_path=two_programmes, now=NOW, http=http, sleep=lambda s: None,
+        return ExternalActionPlugin(programmes=two_programmes, now=NOW, http=http, sleep=lambda s: None,
                                  discover_all=facet is not None)
 
     def test_records_in_scope_with_documents_and_spec_clean(self, two_programmes):
@@ -258,7 +259,7 @@ class TestEuropeAid:
 def test_cascade_shares_the_isolation(two_programmes):
     router = Router({"catch_all": [requests.Timeout("slow")] * 3})
     http = RetryingHTTP(router, RetryPolicy(max_attempts=3, base_delay=0), sleep=lambda s: None)
-    plugin = CascadePlugin(config_path=two_programmes, now=NOW, http=http, sleep=lambda s: None)
+    plugin = CascadePlugin(programmes=two_programmes, now=NOW, http=http, sleep=lambda s: None)
     outcome = plugin.collect()
     assert outcome.records == [] and not outcome.complete
     assert outcome.failures[0].stage == "fetch"
@@ -266,3 +267,33 @@ def test_cascade_shares_the_isolation(two_programmes):
 
 def test_normalized_record_shape_unchanged():
     assert "data_gaps" in NormalizedRecord.model_fields
+
+
+class _Judged(SourcePlugin):
+    """Judges `verdicts` with one content rule, plus one closed item."""
+
+    name = "judged"
+
+    def __init__(self, verdicts):
+        self.verdicts = verdicts
+
+    def fetch(self):
+        self.skip("status:closed")
+        return [v for v in self.verdicts if self.keep("names a date", v)]
+
+
+class TestSkipAccounting:
+    def test_every_left_out_item_is_counted_by_reason(self):
+        outcome = _Judged([True, False, False]).collect()
+
+        assert outcome.skipped == {"status:closed": 1, "names a date": 2}
+        assert outcome.complete
+
+    def test_a_rule_that_rejects_everything_it_judged_makes_the_run_partial(self):
+        outcome = _Judged([False] * 5).collect()
+
+        assert not outcome.complete
+        assert "'names a date' rejected all 5" in outcome.partial_reasons[0]
+
+    def test_too_few_items_say_nothing_about_the_rule(self):
+        assert _Judged([False] * 4).collect().complete

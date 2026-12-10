@@ -37,15 +37,17 @@ class Failure:
 @dataclass
 class FetchOutcome:
     """
-    What a plugin run produced: the records it could build, every failure, and why the
-    result is incomplete (`partial_reasons`). `complete` is False when part of the source
-    could not be read (a page, a query, the whole API): absent records must then not be
+    What a plugin run produced: the records it could build, every failure, why the result is
+    incomplete (`partial_reasons`) and how many items it left out on purpose, by reason (`skipped`).
+    `complete` is False when part of the source could not be read (a page, a query, the whole API)
+    or a content rule rejected everything it judged: absent records must then not be
     treated as evidence that a record disappeared.
     """
 
     records: list[Any]
     failures: list[Failure] = field(default_factory=list)
     partial_reasons: list[str] = field(default_factory=list)
+    skipped: dict[str, int] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:
@@ -54,6 +56,10 @@ class FetchOutcome:
 
 def _never() -> bool:
     return False
+
+
+# A scope rule that rejects every one of at least this many items is reported as possibly outdated.
+RULE_SAMPLE = 5
 
 
 class SourcePlugin(ABC):
@@ -70,11 +76,35 @@ class SourcePlugin(ABC):
     normalized) and `self.partial_reasons` during `fetch()` instead of raising, and
     check `self.stop_requested()` between units of work (SIGTERM: finish the current
     item). `collect()` wraps any plugin, resilient or not, into a `FetchOutcome`.
+
+    Nothing is left out silently: an item dropped on a field (closed, duplicate) goes through
+    `skip(reason)`, an item judged by a rule on its content (scope, audience, ...) through
+    `keep(rule, ok)`. A content rule that rejects every item it judged (at least RULE_SAMPLE) makes
+    the run partial, so an outdated rule never expires the records it stopped seeing.
     """
 
     name: str
     field_spec: Any = None
     stop_requested: Callable[[], bool] = staticmethod(_never)
+
+    def skip(self, reason: str, count: int = 1) -> None:
+        """Count `count` items left out on purpose; the counts are reported with the run."""
+        if count:
+            skipped = self.__dict__.setdefault("skipped", {})
+            skipped[reason] = skipped.get(reason, 0) + count
+
+    def keep(self, rule: str, ok: bool) -> bool:
+        """`ok`, the verdict of the content rule `rule` on one item, counted per rule."""
+        kept, dropped = self.__dict__.setdefault("rules", {}).get(rule, (0, 0))
+        self.rules[rule] = (kept + ok, dropped + (not ok))
+        if not ok:
+            self.skip(rule)
+        return ok
+
+    def _outdated_rules(self) -> list[str]:
+        return [f"rule {rule!r} rejected all {dropped} items it judged (outdated rule or changed source?)"
+                for rule, (kept, dropped) in self.__dict__.get("rules", {}).items()
+                if not kept and dropped >= RULE_SAMPLE]
 
     @abstractmethod
     def fetch(self) -> list[Any]:
@@ -85,12 +115,15 @@ class SourcePlugin(ABC):
         """Run `fetch()` and report records, failures and partial reasons; never raises."""
         self.failures: list[Failure] = []
         self.partial_reasons: list[str] = []
+        self.skipped: dict[str, int] = {}
+        self.rules: dict[str, tuple[int, int]] = {}
         try:
             records = self.fetch()
         except Exception as exc:  # noqa: BLE001 — the source failed as a whole; report it
             failure = Failure.from_exception("fetch", self.name, exc)
             return FetchOutcome([], [*self.failures, failure],
-                                [*self.partial_reasons, f"fetch failed: {failure.error[:200]}"])
-        return FetchOutcome(list(records), list(self.failures), list(self.partial_reasons))
+                                [*self.partial_reasons, f"fetch failed: {failure.error[:200]}"], dict(self.skipped))
+        return FetchOutcome(list(records), list(self.failures), [*self.partial_reasons, *self._outdated_rules()],
+                            dict(self.skipped))
 
 

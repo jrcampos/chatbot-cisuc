@@ -131,6 +131,17 @@ class TestDates:
         assert verdict["status"] == "confirmed"
         assert "17:00 Brussels" in verdict["note"]
 
+    def test_days_are_compared_in_the_policy_timezone(self):
+        """23:30 in Lisbon is already the next day in Brussels: the same day for a Lisbon source"""
+        policy = {**load_verification_policy(VERIFICATION_POLICY), "timezone": "Europe/Lisbon"}
+        rec = record(deadline_date="2027-01-30T23:30:00+00:00",
+                     details={"document_deadline": "2027-01-30T23:30:00+00:00"})
+
+        verdict = make_verifier(policy, verdicts=[], now=NOW).verify(rec, docs())["deadline_date"]
+
+        assert verdict["status"] == "confirmed" and verdict["layers"]["api"] == ["2027-01-30"]
+        assert "23:30 Lisbon" in verdict["note"]
+
     def test_different_day_conflicts(self, verifier):
         rec = record(deadline_date="2026-11-05T00:00:00+00:00",
                      details={"document_deadline": "2026-11-03T16:00:00+00:00"})
@@ -292,7 +303,8 @@ class TestVerdicts:
 
 
 def test_policy_file_documents_the_verdict_levels():
-    text = VERIFICATION_POLICY.read_text()
+    from external_sources.projects.common.registry import PROJECTS_DIR
+    text = (PROJECTS_DIR / "eu_funding_tenders" / "source.yaml").read_text()
     for word in ("confirmed", "single_source", "conflicting", "resolved", "absent"):
         assert word in text
 

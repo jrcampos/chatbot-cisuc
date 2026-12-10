@@ -86,6 +86,7 @@ class TestQueryBuilding:
     def test_any_term_text_search(self):
         sql, params = build_call_query(CallQuery(text="quantum computing", text_any=True, order="relevance"))
         assert "replace(plainto_tsquery('english', %(text)s)::text, '&', '|')" in sql
+        assert "replace(plainto_tsquery('portuguese', %(text)s)::text, '&', '|')" in sql
         assert "ORDER BY rank DESC" in sql and params["text"] == "quantum computing"
 
     def test_limit_is_capped_and_order_is_validated(self):

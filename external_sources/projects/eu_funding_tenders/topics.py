@@ -1,8 +1,8 @@
 """
 Topics pipeline (search type 1): the open and forthcoming call topics of every EU programme.
 
-One paged query per programme in config/programmes.yaml, plus (with `discover_all`) one query for
-every programme the config does not list. Raw results are mapped by config/fields_topics.yaml:
+One paged query per programme in source.yaml's `programmes`, plus (with `discover_all`) one query for
+every programme the config does not list. Raw results are mapped by source.yaml's `topics` spec:
 every raw key is either mapped or explicitly ignored, and the untouched payload stays in `raw`.
 
 Detail step: given a `fetcher`, every in-scope topic is also looked up on the per-call detail
@@ -17,17 +17,13 @@ drops them.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from external_sources.core.http_cache import CachedFetcher
-from external_sources.projects.common.normalization import dedupe_by_natural_key
 from external_sources.projects.common.record import NormalizedRecord
-from external_sources.projects.eu_funding_tenders import CONFIG_DIR
 from external_sources.projects.eu_funding_tenders.client import PortalSearch
 from external_sources.projects.eu_funding_tenders.detail import EXTRA_DETAIL_KEYS, DetailEnricher, fill_from_detail
 
-SPEC_PATH = CONFIG_DIR / "fields_topics.yaml"
 
 
 class TopicsPlugin(PortalSearch):
@@ -35,10 +31,11 @@ class TopicsPlugin(PortalSearch):
 
     name = "ft_portal"
     SEARCH_TYPE = "1"
+    SPEC = "topics"
 
-    def __init__(self, spec_path: str | Path = SPEC_PATH, fetcher: CachedFetcher | None = None,
+    def __init__(self, fetcher: CachedFetcher | None = None,
                  **kwargs: Any) -> None:
-        super().__init__(spec_path=spec_path, **kwargs)
+        super().__init__(**kwargs)
         self.detail_enricher: DetailEnricher | None = \
             DetailEnricher(fetcher, **self.config["detail"]) if fetcher is not None else None
 
@@ -128,17 +125,7 @@ class TopicsPlugin(PortalSearch):
                 if record is not None:
                     records.append(record)
 
-        records, dropped = dedupe_by_natural_key(records)
-        if dropped:
-            print(f"[INFO] {self.name}: dropped {dropped} duplicate record(s) by natural_key")
-
-        records, out_of_scope = self._filter_in_scope(records)
-        total_dropped = sum(out_of_scope.values())
-        if total_dropped:
-            breakdown = f"status={next(iter(out_of_scope))}" if len(out_of_scope) == 1 else ", ".join(
-                f"status={status}: {count}" for status, count in sorted(out_of_scope.items(), key=lambda kv: str(kv[0])))
-            print(f"[INFO] {self.name}: dropped {total_dropped} out-of-scope record(s) "
-                  f"({breakdown} after deadline check)")
+        records = self._in_scope(records)
         if self.detail_enricher is not None:
             records = self._add_detail(records)
         return records

@@ -15,6 +15,7 @@ every source in one scheduled run.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -34,6 +35,10 @@ from external_sources.projects.common.sources import build_sources, http_date_is
 from external_sources.projects.common.verification import Verifier, value_ranges
 
 TRIED_SOURCES = ["api", "detail", "documents"]
+# Description fallback: the start of the call's own document when no extraction rule matched it.
+FALLBACK_CHARS = 3000
+FALLBACK_MIN_CHARS = 200
+FALLBACK_SECTION = "start of the document (no extraction rule matched)"
 
 
 
@@ -214,6 +219,8 @@ class Enricher:
                     extractions.append(extraction)
             yielded |= {e.field for e in extractions}
 
+        if not record.description and "description" not in {e.field for e in extractions}:
+            extractions.extend(self._document_start(documents))
         merged = merge_extractions(record, extractions)
         merged = self._add_row_labels(merged, extractions)
         if documents_read == 0:
@@ -226,6 +233,20 @@ class Enricher:
         missing = compute_gaps(merged, self.required_fields, TRIED_SOURCES, reason, self.required_any)
         merged = merged.model_copy(update={"data_gaps": kept + missing})
         return self._annotate(merged, documents, pool_documents or []), documents
+
+    def _document_start(self, documents: list[CallDocument]) -> list[Extraction]:
+        """The start of the call's own document as its description, when no extraction rule found one
+        (a new template keeps its text instead of leaving the call without one)."""
+        for document in documents:
+            if document.doc_id is None or document.role != "call_specific":
+                continue
+            stored = self.pipeline.store.load_by_id(document.doc_id)
+            text = re.sub(r"<!-- page \d+ -->", "", stored.markdown) if stored else ""
+            text = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", text)).strip()
+            if len(text) >= FALLBACK_MIN_CHARS:
+                return [Extraction("description", text[:FALLBACK_CHARS], text[:200], document.doc_id, document.url,
+                                   FALLBACK_SECTION, http_date_iso(stored.meta.get("last_modified")))]
+        return []
 
     def _annotate(
         self, record: NormalizedRecord, documents: list[CallDocument], pool_documents: list[CallDocument]

@@ -35,7 +35,7 @@ class TestRealFiles:
     def test_every_programme_resolves_by_label_and_key(self):
         """All 23 programmes have a profile reachable by label and by key"""
         registry = load_profiles(PROFILES, PROGRAMMES)
-        programmes = yaml.safe_load(PROGRAMMES.read_text())["programmes"]
+        programmes = PROGRAMMES["programmes"]
 
         assert len(programmes) == 23
         for key, body in programmes.items():

@@ -1,10 +1,10 @@
 """
-Per-call detail endpoint of the portal (`detail:` in config/programmes.yaml).
+Per-call detail endpoint of the portal (`detail:` in source.yaml's `programmes`).
 
 The detail JSON carries the same content as the search index under different names and plain
 (non-array) values. `DetailEnricher` fetches and unwraps one payload; `fill_from_detail` injects
 only what the search metadata lacks, as single-element lists, so the topics field spec
-(config/fields_topics.yaml) maps both payloads.
+(source.yaml's `topics` spec) maps both payloads.
 """
 
 from __future__ import annotations

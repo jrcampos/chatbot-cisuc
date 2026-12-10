@@ -89,8 +89,10 @@ def build_card(record: NormalizedRecord) -> str:
     """~250-char summary: title, id, programme, status, deadline, budget, URL."""
     facts = [
         f"Programme: {record.programme}" if record.programme else None,
-        f"Status: {record.status}" if record.status else None,
-        f"Deadline: {record.deadline_date[:10]}" if record.deadline_date else None,
+        (f"Status: {record.status}" if record.deadline_date
+         else f"Status: {record.status} as listed by the source, not checked against a deadline")
+        if record.status else None,
+        f"Deadline: {record.deadline_date[:10]}" if record.deadline_date else "Deadline: not stated",
     ]
     lines = [f"{record.title} ({record.natural_key})", " | ".join(f for f in facts if f)]
     call_budget = record.details.get("call_budget_eur")
@@ -105,6 +107,9 @@ def build_card(record: NormalizedRecord) -> str:
 
 
 def _description(record: NormalizedRecord) -> str | None:
+    """The description; when the call has no deadline field, a note that its dates are in this text."""
+    if record.description and not record.deadline_date:
+        return "(No deadline field: any dates of the call are in this text.)\n" + record.description
     return record.description
 
 

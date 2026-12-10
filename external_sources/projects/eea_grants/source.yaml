@@ -1,0 +1,46 @@
+# EEA and Norway Grants: open calls of the programmes operated in Portugal.
+# Everything this source declares; a policy it omits comes from common/config/source_defaults.yaml.
+
+sources:
+  - name: "eea_grants"
+    plugin: "external_sources.projects.eea_grants.calls:EEAGrantsCalls"
+    record_kind: "call"
+    base_url: "https://eeagrants.org/pt/portugal/calls"
+    description: "EEA and Norway Grants (Portugal): open calls of the programmes operated in Portugal, such as Blue Growth research and innovation"
+    licence: "Published by the Financial Mechanism Office on eeagrants.org (content signal: search=yes, ai-train=no, use=reference); used for reference with attribution and a link"
+    attribution: "Source: EEA and Norway Grants (eeagrants.org)"
+    source_page: {kind: "call_page", title: "EEA Grants call page"}
+
+specs:
+  fields:
+    # Field spec of an EEA Grants Portugal call page (built by calls.py: one key per Drupal field).
+    # Dates are shown without a time.
+    source: eea_grants
+    timezone: Europe/Lisbon
+    transform_modules: [external_sources.projects.eea_grants.calls]
+
+    finalizers: [derive_status]
+
+    fields:
+      url:
+        - {to: natural_key, parse: [eea_key]}
+        - {to: source_url, parse: [strip]}
+      title: [{to: title, parse: [strip]}]
+      state:
+        - {to: status, parse: [strip]}
+        - {to: details.source_status, parse: [strip]}
+      body: [{to: description, parse: [html_to_text]}]
+      applicants: [{to: details.eligibility, parse: [html_to_text], may_be_empty: true}]
+      partnership: [{to: details.partnership, parse: [html_to_text], may_be_empty: true}]
+      code: [{to: details.call_number, parse: [strip], may_be_empty: true}]
+      simple_date: [{to: details.publication_date, parse: [date_text], may_be_empty: true}]
+      questions_deadline: [{to: details.questions_deadline, parse: [date_text], may_be_empty: true}]
+      date: [{to: deadline_date, parse: [date_text]}]
+      website: [{to: details.apply_url, parse: [html_links, first, {get: {path: url}}], may_be_empty: true}]
+      budget: [{to: funding_amount, parse: [number], may_be_empty: true}]
+      grant_from: [{to: details.grant_min_eur, parse: [number], may_be_empty: true}]
+      grant_to: [{to: details.grant_max_eur, parse: [number], may_be_empty: true}]
+      areas: [{to: details.tags, parse: [string_list], may_be_empty: true}]
+      programmes: [{to: details.programmes, parse: [string_list], may_be_empty: true}]
+      partners: [{to: details.donor_partners, parse: [string_list], may_be_empty: true}]
+      media_downloads: [{to: details.document_links, parse: [deep_clean], may_be_empty: true}]

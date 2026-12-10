@@ -1,0 +1,42 @@
+# The policies of a source whose source.yaml omits them, section by section; a section the source
+# sets replaces these keys, the others stay.
+
+programmes:
+  # No programme catalogue: records carry the programme label their source gives.
+  programmes: {}
+
+programme_profiles:
+  # Every programme uses the defaults: call documents are stored and cited, no field extraction.
+  defaults: {}
+  profiles: {}
+
+document_fields:
+  # No field is extracted from documents.
+  families: {}
+
+document_policy:
+  # The call page holds the call's texts; its downloads (call text, forms, guides) stay links.
+  link_fields: [document_links]
+  ignore_url_patterns: ["mailto:", "javascript:"]
+  call_specific_markers: []
+  boilerplate_url_patterns: []
+  programme_level_url_patterns: []
+  fetch_roles: []
+  max_bytes: 60000000
+
+verification_policy:
+  # One layer: the call page.
+  tolerance: 0.01
+  independent_groups: {api: page}
+  fields:
+    deadline_date: {kind: date}
+
+quality_policy:
+  # Fields every call needs; `default` applies to any source without its own entry.
+  default:
+    required_fields: [title, status, source_url, description]
+    coverage_floor: {title: 1.0, status: 1.0, source_url: 1.0, description: 0.9}
+
+verification_verdicts:
+  # Checked rulings on disagreements between a call's layers.
+  verdicts: []

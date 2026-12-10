@@ -1,0 +1,4 @@
+output/
+**/__pycache__/
+**/*.pyc
+projects/rag_calls/

@@ -63,3 +63,17 @@ def test_identical_answers_are_judged_once_and_the_pairs_are_counted():
     texto = jc.resumir(linhas)
     assert "| TODAS | 1 / 0 / 1 | 2 / 0 / 0 |" in texto
     assert "| novo | TODAS | 0 | 1 | 1.000 |" in texto
+
+
+def test_new_instructions_do_not_reuse_old_verdicts(monkeypatch):
+    cache, pedidos = {}, []
+
+    def juiz(*_):
+        pedidos.append(1)
+        return {"veredito": "certa", "motivo": ""}
+
+    corridas = {"a": [registo("q1", "x")]}
+    jc.avaliar(corridas, juiz, cache)
+    monkeypatch.setattr(jc, "INSTRUCOES", "other rules")
+    jc.avaliar(corridas, juiz, cache)
+    assert len(pedidos) == 2

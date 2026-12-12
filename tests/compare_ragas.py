@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy"]
+METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy", "answer_correctness"]
 BOOTSTRAP = 2000
 
 

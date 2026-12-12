@@ -29,6 +29,7 @@ from ragas.metrics import (
     LLMContextPrecisionWithReference,
     faithfulness,
     context_recall,
+    answer_correctness,
 )
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_ollama import ChatOllama, OllamaEmbeddings
@@ -75,7 +76,7 @@ JUIZ_CACHE_DIR = Path(tempfile.gettempdir()) / "chatbot-cisuc-ragas-cache-juiz"
 # "context_precision_topk": renomeada de propósito - avalia só os
 # CONTEXT_PRECISION_TOP_K contextos melhor rankeados, não os 15 do RAG_TOP_K de
 # produção, por isso não é comparável a corridas antigas da métrica original.
-METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy"]
+METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy", "answer_correctness"]
 
 if LLM_PROVIDER == "openai":
     openai_api_key = os.environ["OPENAI_API_KEY"]
@@ -324,6 +325,7 @@ def fase_3_avaliar_com_ragas():
                 context_recall,
                 faithfulness,
                 answer_relevancy_cfg,
+                answer_correctness,
             ],
             llm=juiz_llm_ragas,
             embeddings=juiz_embeddings,

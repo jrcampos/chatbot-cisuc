@@ -63,11 +63,15 @@ phases to run).
 
 ### Answer correctness
 
-The four Ragas metrics do not say whether an answer is right. The stage
+The Ragas metric `answer_correctness` (phase 3) gives a score from 0 to 1
+that lowers with every statement not in the ground truth, true or not. The stage
 `correctness` (`tests/judge_correctness.py`) asks `MODEL_EVALUATOR` to grade
 each answer against the ground-truth answer as `certa` (right), `parcial`
 (partly right) or `errada` (wrong), without telling it which run the answer
-came from. It needs only the phase 2 dataset (not phase 3), runs on Ollama only
+came from. Extra information that does not contradict the reference is
+accepted; `parcial` covers a missing part, or a rival candidate when the
+question asks to identify one person, project, group or value. Verdicts made
+with different instructions are not comparable. It needs only the phase 2 dataset (not phase 3), runs on Ollama only
 and is not a billed stage.
 
 ```bash

@@ -8,6 +8,7 @@ with the flag off it does not exist.
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -363,3 +364,13 @@ def test_best_score_per_entity_skips_results_without_a_score():
                   {"metadata": {"entity_id": "project:3"}},
                   {"metadata": {}, "score": 9.0}]
     assert orchestrator._melhor_por_entidade(resultados) == {"project:1": 3.0, "project:2": -2.0}
+
+
+@pytest.mark.parametrize("modo, esperado", [("on", "planeador"), ("off", "None")])
+def test_o_modelo_pequeno_usa_um_so_contexto(modo, esperado):
+    """A second context size makes Ollama reload the small model, and the planner times out (seen: 508/508)."""
+    codigo = "import orchestrator as o; print(o.slm_extrator.num_ctx, o.QU_PLANNER_NUM_CTX)"
+    env = {**os.environ, "QU_MODE": modo, "PYTHONPATH": str(ORCHESTRATOR_DIR)}
+    saida = subprocess.run([sys.executable, "-c", codigo], env=env, capture_output=True, text=True, check=True)
+    atual, planeador = saida.stdout.split()[-2:]
+    assert atual == (planeador if esperado == "planeador" else "None")

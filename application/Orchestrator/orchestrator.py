@@ -82,6 +82,12 @@ qu: QueryUnderstanding | None = (
     QueryUnderstanding(QU_SETTINGS, ollama_url=os.environ.get("OLLAMA_URL")) if QU_SETTINGS.mode != "off" else None
 )
 print(f"       -> Query understanding: {QU_SETTINGS.mode} (modelo: {QU_SETTINGS.model})")
+# With the planner on, EVERY call to the small model uses the planner's context size: Ollama reloads a model when
+# num_ctx changes (~4 s measured), over the planner's time limit, so after one fallback (Base path, default size)
+# every later plan timed out.
+if qu is not None and LLM_PROVIDER != "openai":
+    slm_extrator = ChatOllama(base_url=OLLAMA_URL, model=SLM_MODEL, temperature=0.0, truncate=False,
+                              num_ctx=QU_PLANNER_NUM_CTX)
 
 _llm_por_temperatura: dict[float, Any] = {}
 
@@ -167,10 +173,8 @@ def _copiada_do_prompt(palavra_chave: str) -> bool:
     return bool(palavras) and palavras <= _PALAVRAS_PROMPT
 
 
-# The same keyword extraction for the query-understanding path. With Ollama it uses the planner's context
-# size, so the shared small model is not reloaded between the two calls of one question.
-extrator_alvos_qu = extrator_alvos if LLM_PROVIDER == "openai" else prompt_extracao | ChatOllama(
-    base_url=OLLAMA_URL, model=SLM_MODEL, temperature=0.0, truncate=False, num_ctx=QU_PLANNER_NUM_CTX) | StrOutputParser()
+# The same keyword extraction for the query-understanding path (slm_extrator already has the planner's size).
+extrator_alvos_qu = extrator_alvos
 
 # 2. Final Answer Generator: Usamos o LLM Pesado aqui!
 system_prompt = (

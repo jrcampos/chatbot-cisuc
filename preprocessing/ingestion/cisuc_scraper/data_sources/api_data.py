@@ -136,7 +136,7 @@ class APIDataSource:
         Fetch data from all configured API endpoints and trigger format conversion.
         
         Returns:
-            bool: True if at least one endpoint was fetched successfully, False otherwise.
+            bool: True only if every configured endpoint was fetched and saved.
         """
         if not self.enabled:
             Logger.log_info("API data source is disabled")
@@ -172,15 +172,13 @@ class APIDataSource:
                     self.output_dir,
                 )
                 
-            success_count = sum(1 for v in results.values() if v)
-            
-            if success_count == 0:
-                Logger.log_error("Failed to fetch any API endpoints")
+            failed = [endpoint for endpoint, ok in results.items() if not ok]
+
+            if failed:
+                Logger.log_error(f"Failed API endpoints: {', '.join(failed)}")
                 return False
-            elif success_count < len(self.endpoints):
-                Logger.log_warning(f"Partially successful: {success_count}/{len(self.endpoints)} endpoints")
-            else:
-                Logger.log_success(f"All {success_count} API endpoints fetched successfully")
+
+            Logger.log_success(f"All {len(results)} API endpoints fetched successfully")
             
             # Convert format if needed
             Logger.log_info(f"Processing API format: {self.format_manager.format.value}")

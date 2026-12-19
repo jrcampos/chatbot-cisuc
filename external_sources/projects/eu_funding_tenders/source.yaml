@@ -1,0 +1,872 @@
+# EU Funding & Tenders Portal: one search API, three pipelines by call type.
+# Everything this source declares; a policy it omits comes from common/config/source_defaults.yaml.
+
+sources:
+  - name: "ft_portal"
+    plugin: "external_sources.projects.eu_funding_tenders.topics:TopicsPlugin"
+    record_kind: "topic"
+    description: "EU Funding & Tenders Portal: open and forthcoming call topics (search type 1), all programmes, enriched from the per-topic detail endpoint and the linked documents"
+    attribution: "Source: EU Funding & Tenders Portal (European Commission)"
+    base_url: "https://ec.europa.eu/info/funding-tenders/opportunities/portal"
+    licence: "EU Funding & Tenders Portal content: (c) European Union, reuse authorised under Commission Decision 2011/833/EU (CC BY 4.0) with acknowledgement of the source"
+    source_page: "external_sources.projects.eu_funding_tenders.client:source_page"
+    programme_id: "external_sources.projects.eu_funding_tenders.client:programme_id"
+  - name: "ft_cascade"
+    plugin: "external_sources.projects.eu_funding_tenders.cascade:CascadePlugin"
+    record_kind: "cascade_call"
+    description: "EU Funding & Tenders Portal: cascade-funding calls (financial support to third parties) launched by EU-funded projects (search type 8)"
+    attribution: "Call text written by the organising EU-funded project (not an EU action); listed on the EU Funding & Tenders Portal"
+    base_url: "https://ec.europa.eu/info/funding-tenders/opportunities/portal"
+    licence: "EU Funding & Tenders Portal content: (c) European Union, reuse authorised under Commission Decision 2011/833/EU (CC BY 4.0) with acknowledgement of the source"
+    source_page: "external_sources.projects.eu_funding_tenders.client:source_page"
+    programme_id: "external_sources.projects.eu_funding_tenders.client:programme_id"
+  - name: "ft_europeaid"
+    plugin: "external_sources.projects.eu_funding_tenders.external_action:ExternalActionPlugin"
+    record_kind: "external_action_call"
+    description: "EU Funding & Tenders Portal: EU external-action calls for proposals (grants and twinning, search type 2, formerly EuropeAid)"
+    attribution: "Source: EU Funding & Tenders Portal / EU external action (European Commission)"
+    base_url: "https://ec.europa.eu/info/funding-tenders/opportunities/portal"
+    licence: "EU Funding & Tenders Portal content: (c) European Union, reuse authorised under Commission Decision 2011/833/EU (CC BY 4.0) with acknowledgement of the source"
+    source_page: "external_sources.projects.eu_funding_tenders.client:source_page"
+    programme_id: "external_sources.projects.eu_funding_tenders.client:programme_id"
+
+specs:
+  topics:
+    # Field spec for the EU Funding & Tenders Portal search API.
+    # EVERY raw key the API sends is either mapped or explicitly ignored — the plugin
+    # records any key not listed here as a `schema_drift` gap (source drift / new fields).
+    # Two record families exist in the payload (536 rich "topic" records with
+    # budget/description/conditions, 565 leaner "call" records); keys absent from a
+    # record are simply "source_absent" for it.
+    source: ft_portal
+
+    # Imported by load_spec before the steps are validated (registers ft_* transforms).
+    transform_modules: [external_sources.projects.eu_funding_tenders.transforms]
+
+    anchors:
+      status_map: &status_map_topics
+        mapping:
+          "31094501": forthcoming
+          "31094502": open
+          "31094503": closed
+
+    # No `not_applicable` entries: every schema field can be fed for calls.
+
+    # Source 'open'/'forthcoming' with a past deadline -> closed (source label is
+    # kept in details.source_status).
+    finalizers: [derive_status]
+
+    fields:
+      # ---- normalized top-level fields ---------------------------------------
+      identifier: [{to: natural_key, parse: [first, strip]}]
+      title: [{to: title, parse: [first, strip]}]
+      # API-path urls (.../data/topicDetails/<ID>) become the browsable topic page.
+      url: [{to: source_url, parse: [first, strip, ft_topic_url]}]
+      status:
+        - {to: status, parse: [first, {map: *status_map_topics}]}
+        - {to: details.source_status, parse: [first, {map: *status_map_topics}]}
+      # deadlineDate may hold several cut-offs: deadline_date is the next upcoming one
+      # (else the latest); every cut-off is kept in details.deadline_dates.
+      deadlineDate:
+        - {to: deadline_date, parse: [ft_pick_deadline, iso_datetime]}
+        - {to: details.deadline_dates, parse: [ft_all_dates]}
+      startDate: [{to: start_date, parse: [first, iso_datetime]}]
+      esDA_IngestDate: [{to: source_updated_at, parse: [first, iso_datetime]}]
+      descriptionByte:
+        - {to: description, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.description_links, parse: [first, html_links], may_be_empty: true}
+      budgetOverview:
+        - {to: funding_amount, parse: [first, json_in_string, ft_budget_total], may_be_empty: true}
+        - {to: details.budget, parse: [first, json_in_string, ft_budget_summary], may_be_empty: true}
+
+      # ---- prepared extras (details.*) ---------------------------------------
+      callIdentifier: [{to: details.call_identifier, parse: [first, strip]}]
+      callTitle: [{to: details.call_title, parse: [first, strip]}]
+      typesOfAction: [{to: details.types_of_action, parse: [string_list]}]
+      keywords: [{to: details.keywords, parse: [string_list]}]
+      tags: [{to: details.tags, parse: [string_list]}]
+      crossCuttingPriorities: [{to: details.cross_cutting_priorities, parse: [string_list]}]
+      focusArea: [{to: details.focus_area, parse: [string_list]}]
+      deadlineModel: [{to: details.deadline_model, parse: [first, strip]}]
+      programmePeriod: [{to: details.programme_period, parse: [first, strip]}]
+      language: [{to: details.language, parse: [first, strip]}]
+      specificObjective: [{to: details.specific_objective, parse: [first, html_to_text], may_be_empty: true}]
+      allowPartnerSearch: [{to: details.allow_partner_search, parse: [first, boolean]}]
+      supportInfo:
+        - {to: details.support, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.support_links, parse: [first, html_links], may_be_empty: true}
+      topicConditions:
+        - {to: details.conditions, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.conditions_links, parse: [first, html_links], may_be_empty: true}
+      sepTemplate: [{to: details.submission_notice, parse: [first, html_to_text], may_be_empty: true}]
+      destinationDescription: [{to: details.destination_description, parse: [first, html_to_text], may_be_empty: true}]
+      destinationDetails:
+        - {to: details.destination_details, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.destination_links, parse: [first, html_links], may_be_empty: true}
+      latestInfos: [{to: details.latest_updates, parse: [first, json_in_string, ft_latest_infos]}]
+      links: [{to: details.links, parse: [first, json_in_string, deep_clean, ft_links]}]
+      actions: [{to: details.actions, parse: [first, json_in_string, deep_clean, ft_actions]}]
+
+      # Injected by the plugin from the per-call detail endpoint (absent otherwise).
+      detail:
+        - {to: details.publication_date, parse: [{get: {path: publicationDateLong}}, epoch_ms], may_be_empty: true}
+        - {to: details.sme, parse: [{get: {path: sme}}], may_be_empty: true}
+        - {to: details.grant_types, parse: [{get: {path: topicMGAs}}, ft_grant_types], may_be_empty: true}
+
+      # ---- ignored (all of it stays untouched in `raw`) ------------------------
+      frameworkProgramme: {ignore: "programme label comes from the plugin's programme config"}
+      type: {ignore: "always '1' (grants) — the plugin only queries grants"}
+      sortStatus: {ignore: "search-result ordering key"}
+      destination: {ignore: "opaque portal id; the label lives in destinationDescription"}
+      destinationGroup: {ignore: "opaque portal id with no label in the payload"}
+      programmeDivision: {ignore: "list of opaque portal ids with no labels in the payload"}
+      typeOfMGAs: {ignore: "opaque model-grant-agreement ids; readable form is in typesOfAction/actions"}
+      mission: {ignore: "opaque mission id with no label in the payload"}
+      missionGroup: {ignore: "opaque mission-group id with no label in the payload"}
+      ccm2Id: {ignore: "portal-internal record id"}
+      callccm2Id: {ignore: "portal-internal call id"}
+      cftId: {ignore: "portal-internal call-for-tender id"}
+      cenTagsA: {ignore: "opaque taxonomy codes with no labels in the payload"}
+      ccmTags: {ignore: "opaque taxonomy codes with no labels in the payload"}
+      ccmTags2: {ignore: "opaque taxonomy codes with no labels in the payload"}
+      esIN_ccmTags: {ignore: "search-index copy of ccmTags"}
+      esIN_ccmTags2: {ignore: "search-index copy of ccmTags2"}
+      DATASOURCE: {ignore: "search-engine datasource label"}
+      datasource: {ignore: "search-engine datasource label"}
+      REFERENCE: {ignore: "search-engine document reference"}
+      corporate-search-version: {ignore: "search-engine schema version"}
+      es_SortDate: {ignore: "search-engine indexing metadata"}
+      es_ContentType: {ignore: "search-engine indexing metadata"}
+      es_Combine: {ignore: "search-engine indexing metadata"}
+      esST_URL: {ignore: "search-engine indexing metadata"}
+      esST_FileName: {ignore: "search-engine indexing metadata"}
+      esST_checksum: {ignore: "search-engine indexing metadata"}
+      esDA_QueueDate: {ignore: "search-engine indexing metadata"}
+      esDA_FirstIngestDate: {ignore: "search-engine indexing metadata"}
+
+  cascade:
+    # Field spec for EU Funding & Tenders "cascade funding" calls (search type 8): open calls that
+    # EU-funded PROJECTS launch to give financial support to third parties (FSTP) — e.g. an EDIH or
+    # a Horizon project funding SMEs or researchers. Each is its own call with its own page
+    # (.../portal/screen/opportunities/competitive-calls-cs/<id>); `identifier` is the PARENT topic.
+    # Every raw key is mapped or ignored (anything else becomes a `schema_drift` gap).
+    source: ft_cascade
+    transform_modules: [external_sources.projects.eu_funding_tenders.transforms, external_sources.projects.eu_funding_tenders.cascade]
+
+    anchors:
+      status_map: &status_map_cascade
+        mapping:
+          "31094501": forthcoming
+          "31094502": open
+          "31094503": closed
+
+    finalizers: [derive_status]
+
+    fields:
+      ccm2Id: [{to: natural_key, parse: [first, ft_cascade_key]}]
+      callTitle: [{to: title, parse: [first, strip]}]
+      url: [{to: source_url, parse: [first, strip]}]
+      status:
+        - {to: status, parse: [first, {map: *status_map_cascade}]}
+        - {to: details.source_status, parse: [first, {map: *status_map_cascade}]}
+      deadlineDate:
+        - {to: deadline_date, parse: [ft_pick_deadline, iso_datetime]}
+        - {to: details.deadline_dates, parse: [ft_all_dates]}
+      startDate: [{to: start_date, parse: [first, iso_datetime]}]
+      esDA_IngestDate: [{to: source_updated_at, parse: [first, iso_datetime]}]
+      description:
+        - {to: description, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.description_links, parse: [first, html_links], may_be_empty: true}
+      budget: [{to: funding_amount, parse: [first, number], may_be_empty: true}]
+
+      identifier: [{to: details.parent_topic, parse: [first, strip]}]
+      title: [{to: details.parent_topic_title, parse: [first, strip]}]
+      projectAcronym: [{to: details.organiser_project_acronym, parse: [first, strip]}]
+      projectName: [{to: details.organiser_project_name, parse: [first, strip]}]
+      projectId: [{to: details.organiser_project_id, parse: [first, strip]}]
+      furtherInformation:
+        - {to: details.further_information, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.further_information_links, parse: [first, html_links], may_be_empty: true}
+      beneficiaryAdministration:
+        - {to: details.how_to_apply, parse: [first, html_to_text], may_be_empty: true}
+        - {to: details.how_to_apply_links, parse: [first, html_links], may_be_empty: true}
+      duration: [{to: details.duration_text, parse: [first, strip], may_be_empty: true}]
+      closingDate: [{to: details.listing_closing_date, parse: [first, iso_datetime], may_be_empty: true}]
+      deadlineModel: [{to: details.deadline_model, parse: [first, strip]}]
+      programmePeriod: [{to: details.programme_period, parse: [first, strip]}]
+      language: [{to: details.language, parse: [first, strip]}]
+
+      caName: {ignore: "same text as callTitle"}
+      destinationDetails: {ignore: "same HTML as beneficiaryAdministration in the sampled payloads"}
+      frameworkProgramme: {ignore: "programme label is resolved by the pipeline from source.yaml `programmes`"}
+      type: {ignore: "always '8' (cascade funding)"}
+      sortStatus: {ignore: "search-result ordering key"}
+      callccm2Id: {ignore: "portal-internal call id"}
+      DATASOURCE: {ignore: "search-engine datasource label"}
+      REFERENCE: {ignore: "search-engine document reference"}
+      es_SortDate: {ignore: "search-engine indexing metadata"}
+      es_ContentType: {ignore: "search-engine indexing metadata"}
+      es_Combine: {ignore: "search-engine indexing metadata"}
+      esST_URL: {ignore: "search-engine copy of url"}
+      esST_FileName: {ignore: "search-engine indexing metadata"}
+      esST_checksum: {ignore: "search-engine indexing metadata"}
+      esDA_QueueDate: {ignore: "search-engine indexing metadata"}
+      esDA_FirstIngestDate: {ignore: "search-engine indexing metadata"}
+
+  external_action:
+    # Field spec for EU Funding & Tenders "calls for proposals" of EU external action (search type 2,
+    # frameworkProgramme 111111 "EU External Action - Prospect", the former EuropeAid PROSPECT system):
+    # grants and twinning calls published by EU Delegations and DG INTPA/NEAR/ECHO.
+    # There is no description in the payload: the texts are in the published documents
+    # (guidelines for applicants, twinning fiche), linked from details.publication_documents.
+    source: ft_europeaid
+    transform_modules:
+      - external_sources.projects.eu_funding_tenders.transforms
+      - external_sources.projects.eu_funding_tenders.external_action
+
+    anchors:
+      status_map: &status_map_external_action
+        mapping:
+          "31094501": forthcoming
+          "31094502": open
+          "31094503": closed
+
+    finalizers: [derive_status]
+
+    fields:
+      identifier: [{to: natural_key, parse: [first, strip]}]
+      title: [{to: title, parse: [first, strip]}]
+      url: [{to: source_url, parse: [first, ft_topic_url]}]
+      status:
+        - {to: status, parse: [first, {map: *status_map_external_action}]}
+        - {to: details.source_status, parse: [first, {map: *status_map_external_action}]}
+      deadlineDate:
+        - {to: deadline_date, parse: [ft_pick_deadline, iso_datetime]}
+        - {to: details.deadline_dates, parse: [ft_all_dates]}
+      startDate: [{to: start_date, parse: [first, iso_datetime]}]
+      esDA_IngestDate: [{to: source_updated_at, parse: [first, iso_datetime]}]
+      budget: [{to: funding_amount, parse: [first, number], may_be_empty: true}]
+      currency: [{to: details.currency, parse: [first, strip]}]
+      callIdentifier: [{to: details.call_identifier, parse: [first, strip]}]
+      REFERENCE: [{to: details.portal_reference, parse: [first, strip]}]
+      contractType: [{to: details.contract_type_code, parse: [first, strip]}]
+      geographicalZones: [{to: details.geographical_zone_codes, parse: [string_list]}]
+      programmeDivisionProspect: [{to: details.programme_division_code, parse: [first, strip]}]
+      programmePeriod: [{to: details.programme_period, parse: [string_list]}]
+      language: [{to: details.language, parse: [first, strip]}]
+      updateDate: [{to: details.update_date, parse: [first, iso_datetime]}]
+      publicationDocuments:
+        - {to: details.publication_documents, parse: [first, ft_publication_documents], may_be_empty: true}
+      beneficiaryAdministration:
+        - {to: details.beneficiary_administration, parse: [first, ft_strip_label], may_be_empty: true}
+      caName: [{to: details.ca_name_flag, parse: [first, strip], may_be_empty: true}]
+
+      geographicalZone: {ignore: "first entry of geographicalZones"}
+      frameworkProgramme: {ignore: "always 111111 (EU External Action - Prospect); the label comes from the facet endpoint"}
+      type: {ignore: "always '2' (calls for proposals)"}
+      sortStatus: {ignore: "search-result ordering key"}
+      DATASOURCE: {ignore: "search-engine datasource label"}
+      datasource: {ignore: "search-engine datasource label (lowercase duplicate)"}
+      corporate-search-version: {ignore: "search-engine indexing metadata"}
+      es_SortDate: {ignore: "search-engine indexing metadata"}
+      es_ContentType: {ignore: "search-engine indexing metadata"}
+      es_Combine: {ignore: "search-engine indexing metadata"}
+      esST_URL: {ignore: "search-engine copy of url"}
+      esST_FileName: {ignore: "search-engine indexing metadata"}
+      esST_checksum: {ignore: "search-engine indexing metadata"}
+      esDA_QueueDate: {ignore: "search-engine indexing metadata"}
+      esDA_FirstIngestDate: {ignore: "search-engine indexing metadata"}
+
+programmes:
+  # EU Funding & Tenders Portal programme IDs.
+  # Source: the portal's own internal `frameworkProgramme` facet values,
+  # extracted from the pipeworx-io/mcp-eu-funding-tenders client (MIT-licensed,
+  # https://github.com/pipeworx-io/mcp-eu-funding-tenders) and independently
+  # verified live against the real API during research (2026-09).
+  #
+  # This file is what makes the topics pipeline institution/config-driven
+  # rather than hardcoded — add or remove a programme here, not in the plugin.
+  programmes:
+    horizon:
+      id: "43108390"
+      label: "Horizon Europe"
+    h2020:
+      id: "31045243"
+      label: "Horizon 2020"
+    life:
+      id: "43252405"
+      label: "LIFE"
+    erasmus:
+      id: "43353764"
+      label: "Erasmus+"
+    crea:
+      id: "43251814"
+      label: "Creative Europe"
+    digital:
+      id: "43152860"
+      label: "Digital Europe Programme"
+    cef:
+      id: "43251567"
+      label: "Connecting Europe Facility"
+    eu4h:
+      id: "43332642"
+      label: "EU4Health"
+    cerv:
+      id: "43251589"
+      label: "Citizens, Equality, Rights and Values"
+    amif:
+      id: "43251447"
+      label: "Asylum, Migration and Integration Fund"
+    isf:
+      id: "43252368"
+      label: "Internal Security Fund"
+    smp:
+      id: "43252476"
+      label: "Single Market Programme"
+    edf:
+      id: "44181033"
+      label: "European Defence Fund"
+    rfcs:
+      id: "43252449"
+      label: "Research Fund for Coal and Steel"
+    imcap:
+      id: "43251882"
+      label: "Agriculture promotion (IMCAP)"
+    innovfund:
+      id: "43089234"
+      label: "Innovation Fund"
+    emfaf:
+      id: "43392145"
+      label: "European Maritime, Fisheries and Aquaculture Fund"
+    ucpm:
+      id: "31082527"
+      label: "Union Civil Protection Mechanism"
+    i3:
+      id: "44416173"
+      label: "Interregional Innovation Investments"
+    pppa:
+      id: "43637601"
+      label: "Pilot Projects and Preparatory Actions"
+    euba:
+      id: "45532249"
+      label: "EU Bodies and Agencies"
+    hercule:
+      id: "31084392"
+      label: "Hercule / EU Anti-Fraud Programme"
+    rec:
+      id: "31076817"
+      label: "Rights, Equality and Citizenship (2014-2020)"
+
+  # F&T Portal status facet values (type=1 is "grants" — the only type this
+  # plugin queries; type=2 is tenders/external-action, out of scope here).
+  status_codes:
+    forthcoming: "31094501"
+    open: "31094502"
+    closed: "31094503"
+
+  # Per-call detail endpoint (same platform the portal's own pages call). The portal
+  # serves lowercase identifiers only. The payload is consumed whole: keys the search
+  # payload lacks are injected in search shape, the rest is reduced to a few extras.
+  detail:
+    url_template: "https://ec.europa.eu/info/funding-tenders/opportunities/data/topicDetails/{identifier_lower}.json"
+    root_key: TopicDetails
+
+programme_profiles:
+  # How each programme (key from `programmes`) documents its calls. A programme without an
+  # entry uses `defaults` — the F&T call-fiche template, read by the call_fiche family.
+  #
+  # families   role -> [family names from `document_fields`]; roles missing here use `defaults`
+  # classify   document-role rules, evaluated BEFORE the generic policy, first match wins. A rule
+  #            has `role` plus any of `url` (regex on the URL), `text` (regex on the link text,
+  #            case-insensitive), `host` (regex on the host); all given conditions must match.
+  # skip       URL regexes never fetched (status skipped_policy): hosts whose robots.txt
+  #            disallows automated access.
+  defaults:
+    families:
+      call_specific: [call_fiche]
+      programme_level: [work_programme_topic]
+
+  profiles:
+    horizon:
+      families:
+        programme_level: [work_programme_topic, eic_work_programme, work_programme_call_row, work_programme_call_conditions]
+        call_specific: [call_fiche]
+      # Joint Undertakings (EuroHPC, CHIPS, EDCTP3, IHI, CBE), prizes and the EIC publish their call
+      # documents on their own sites or as separate PDFs.
+      classify:
+        - {role: call_specific, url: '/roc_[^/]*\.pdf'}            # prize rules of contest on the F&T portal
+        - {role: call_specific, text: 'rules? of contest'}          # EDCTP3 and other prize rules
+        - {role: call_specific, host: 'ihi\.europa\.eu', url: '/Documents/Calls?'}
+        - {role: call_specific, host: 'chips-ju\.europa\.eu', url: 'CallDocumentLink'}
+        # EuroHPC JU work programme (Governing Board decisions / amendments) on the JU's own site
+        - {role: programme_level, host: 'eurohpc-ju\.europa\.eu', url: '/document/download/', text: 'work programme|decision of the governing board'}
+
+    # ---- call document hosted by an agency / the Official Journal --------------------
+    digital:
+      classify:
+        - {role: call_specific, host: 'cybersecurity-centre\.europa\.eu', text: 'call document'}
+        - {role: call_specific, host: 'chips-ju\.europa\.eu', url: 'CallDocumentLink', text: 'call document'}
+    erasmus:
+      classify:
+        - {role: call_specific, host: 'eur-lex\.europa\.eu', text: 'call document'}   # call text in the Official Journal
+        - {role: programme_level, host: 'erasmus-plus\.ec\.europa\.eu', url: 'erasmus-programme-guide|/document/'}
+    euba:
+      families: {call_specific: []}            # annexes/agreements are stored as text, no field extraction
+      classify:
+        - {role: call_specific, host: '(^|\.)efsa\.europa\.eu$', url: '/documents/'}
+
+    # ---- legacy programmes: documents live under the robots-disallowed participant portal
+    h2020: &legacy
+      families: {call_specific: [], programme_level: []}
+      skip: ['ec\.europa\.eu/research/participants/']
+    hercule: *legacy
+    ucpm: *legacy
+    rec: *legacy
+
+document_fields:
+  # Per document-FAMILY extraction rules. A family is a template shared by many calls
+  # (e.g. every F&T call fiche has "Available budget" / "Objectives" sections), not a
+  # single call. Adding a programme/agency template = adding a family here.
+  #
+  # family.roles      document roles (`document_policy`) the family applies to
+  # family.anchored   true: work only inside the slice introduced by the call's identifier
+  # family.call_anchored  true: every pattern uses {CALL} (the record's call identifier, escaped, followed
+  #                   by whitespace); without a call identifier the family does nothing. May read pool docs.
+  # field.unit        eur with ONE capture group (no {EUR}): 'million' scales a bare number (WP tables)
+  # family.anchor     by_heading: [{identifier: <regex>, heading: <regex>}] - programme documents NOT
+  #                   organised by topic id: the first rule whose identifier matches the call picks the
+  #                   heading whose section (to the next heading of the same/higher level, or the next
+  #                   Roman-numeral heading in converted PDFs) is the slice. No rule => nothing, no note.
+  #                   Mutually exclusive with anchored.
+  # family.sections   name -> regex OR list of regexes matched against heading text (case-insensitive);
+  #                   the first heading in document order matching ANY of them is the section
+  # field.target      where the value goes: a top-level field or details.<name> (default: field name)
+  # field.parse       eur (first euro amount) | text (cleaned section text) |
+  #                   topic_table (rows "N — label EUR amount" -> [{topic_no, label, budget_eur}])
+  # field.parse date  pattern has ONE capture group = the date text; stored as ISO UTC (or YYYY-MM-DD)
+  # field.pattern     regex; {EUR} expands to the shared euro-amount capture group
+  # field.section(s)  restrict to these named sections; omit for the whole (sliced) text
+  # field.until       topic_table only: named section where the table ends (rows may be
+  #                   rendered as headings, so the table can span several Markdown sections)
+  # field.until      also parse: text — join text from the start of the section to the START of the
+  #                   named later section (numbered sub-criteria are Markdown headings too)
+  # field.slice_from/slice_to  parse: text, NO sections — text from the first slice_from match
+  #                   (inclusive) to the first slice_to match after it (or the end of the slice)
+  # field.min_chars   for parse: text — reject shorter results (several sections: the existing
+  #                   ones are joined; fails only if none exists or the joined text is too short)
+  # field.max_chars   for parse: text — truncate at a paragraph/sentence boundary
+  #
+  # Budget LEVELS are kept apart on purpose: a call document states the CALL total
+  # (details.call_budget_eur) and, often, a per-topic table (details.topic_budget_table);
+  # a work-programme topic section states that TOPIC's budget (funding_amount).
+  families:
+    call_fiche:
+      roles: [call_specific]
+      sections:
+        background: '^\s*(?:\d+\.\s*)?Background'
+        objectives:
+          - '^\s*(?:\d+\.\s*)?Objectives'
+          - '^\s*(?:\d+\.\s*)?Topics under this call'
+        budget:
+          - '^\s*(?:\d+\.\s*)?Available (?:prize )?budget'
+          - '^\s*(?:\d+\.\s*)?Prize budget'
+        timetable: '^\s*(?:\d+\.\s*)?Timetable'
+        admissibility: '^\s*(?:\d+\.\s*)?Admissibility'
+        eligibility: '^\s*(?:\d+\.\s*)?Eligibility'
+        award_criteria: '^\s*(?:\d+\.\s*)?Award criteria'
+        legal_setup: '^\s*(?:\d+\.\s*)?(?:Legal and financial set-up|How to submit)'
+        how_to_submit: '^\s*(?:\d+\.\s*)?How to submit'
+      fields:
+        call_budget_eur:
+          target: details.call_budget_eur
+          section: budget
+          pattern: 'budget\b[^.]{0,160}?\b(?:is|of)\s+{EUR}'
+          parse: eur
+        budget_statement:
+          target: details.budget_statement
+          section: budget
+          parse: text
+          min_chars: 20
+          max_chars: 600
+        topic_budget_table:
+          target: details.topic_budget_table
+          section: budget
+          until: timetable
+          parse: topic_table
+        document_deadline:
+          target: details.document_deadline
+          section: timetable
+          pattern: 'Deadline for submission\s*:\s*([^\n]{3,90})'
+          parse: date
+        document_opening_date:
+          target: details.document_opening_date
+          section: timetable
+          pattern: 'Call opening\s*:\s*([^\n]{3,90})'
+          parse: date
+        description:
+          sections: [background, objectives]
+          parse: text
+          min_chars: 200
+        document_eligibility:
+          target: details.document_eligibility
+          section: eligibility
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+        document_admissibility:
+          target: details.document_admissibility
+          section: admissibility
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+        document_award_criteria:
+          target: details.document_award_criteria
+          section: award_criteria
+          until: legal_setup
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+        document_how_to_apply:
+          target: details.document_how_to_apply
+          section: how_to_submit
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+        document_timetable:
+          target: details.document_timetable
+          section: timetable
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+
+    work_programme_topic:
+      roles: [programme_level]
+      anchored: true
+      fields:
+        funding_amount:
+          pattern: 'indicative budget for the topic is\s*{EUR}'
+          parse: eur
+        budget_statement:              # the WP's own words, also when the amount is EUR 0.00 (cancelled / unallocated)
+          target: details.budget_statement
+          parse: text
+          slice_from: '(?m)^\s*Indicative budget\b'
+          slice_to: '\n\s*\n|\n\s*(?:Type of Action|Eligibility conditions|Technology Readiness|Expected Outcome|Legal and financial)\b'
+          min_chars: 20
+          max_chars: 600
+        document_specific_conditions:
+          target: details.document_specific_conditions
+          parse: text
+          slice_from: '(?m)^\s*Specific conditions\s*$'
+          slice_to: '(?m)^\s*(?:#{1,6}\s*)?[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+){2,}\s*:\s+\S'
+          min_chars: 80
+          max_chars: 8000
+
+    # EIC Work Programme (eic.ec.europa.eu): not organised by topic id. Each EIC call TYPE has its
+    # own Roman-numeral section; the first rule whose identifier matches picks the section (order
+    # matters: CHALLENGES before the generic Pathfinder/Accelerator rules). Headings are anchored
+    # (^...$) so prose such as "The EIC Strategic Technologies ... (STEP) Defence" never matches.
+    # Budgets found here are CALL totals (details.call_budget_eur), and the Accelerator's Open /
+    # Challenges allocations are CALL-TYPE budgets (details.call_type_budgets) — never a topic budget.
+    # Horizon WP call tables: "HORIZON-MSCA-2026-DN-01 628.03 24 Nov 2026" or, with one column per budget
+    # year, "HORIZON-CL6-2026-04 23.00 37.00" (EUR million, summed). Only a line that
+    # STARTS with the call id followed by whitespace and a number counts (a topic id that extends the call
+    # id, e.g. "HORIZON-NEB-2027-01-REGEN-03-", does not).
+    work_programme_call_row:
+      roles: [programme_level]
+      call_anchored: true
+      fields:
+        call_budget_eur:
+          target: details.call_budget_eur
+          pattern: '^\s*{CALL}((?:[ \t]+\d{1,4}[.,]\d{2})+)(?=\s|$)'   # one column per budget year: summed
+          parse: eur
+          unit: million
+
+    # Horizon WP call blocks: the call id on its own line, then "Opening: 07 Oct 2027" and
+    # "Deadline(s): 20 Jan 2028" before the next call id line.
+    work_programme_call_conditions:
+      roles: [programme_level]
+      call_anchored: true
+      fields:
+        document_deadline:
+          target: details.document_deadline
+          pattern: '^\s*{CALL}\s*$(?:(?!^\s*HORIZON-[A-Z0-9-]+\s*$)[\s\S]){0,2500}?^Deadline\(s\):\s*([^\n]+)'
+          parse: date
+        document_opening_date:
+          target: details.document_opening_date
+          pattern: '^\s*{CALL}\s*$(?:(?!^\s*HORIZON-[A-Z0-9-]+\s*$)[\s\S]){0,2500}?^Opening:\s*([^\n]+)'
+          parse: date
+
+    eic_work_programme:
+      roles: [programme_level]
+      anchor:
+        by_heading:
+          - {identifier: '^HORIZON-EIC-\d{4}-ACCELERATORCHALLENGES', heading: '^EIC Accelerator Challenges\s*$'}
+          - {identifier: '^HORIZON-EIC-\d{4}-ACCELERATOR', heading: '^EIC Accelerator\s*$'}
+          - {identifier: '^HORIZON-EIC-\d{4}-(STEP-)?DEFENCE', heading: '^EIC STEP Scale Up Defence'}
+          - {identifier: '^HORIZON-EIC-\d{4}-STEP', heading: '^EIC Strategic Technologies for Europe Platform'}
+          - {identifier: '^HORIZON-EIC-\d{4}-PATHFINDERCHALLENGES', heading: '^EIC Pathfinder Challenges\s*$'}
+          - {identifier: '^HORIZON-EIC-\d{4}-PATHFINDER', heading: '^EIC Pathfinder Open\s*$'}
+          - {identifier: '^HORIZON-EIC-\d{4}-TRANSITION', heading: '^EIC Transition\s*$'}
+          - {identifier: '^HORIZON-EIC-\d{4}-AIC', heading: '^EIC Advanced Innovation Challenges'}
+      fields:
+        call_budget_eur:
+          target: details.call_budget_eur
+          pattern:
+            - 'total indicative budget for this call is\s*{EUR}'
+            - 'total indicative budget for EIC [A-Za-z ]{3,40}? is\s*{EUR}'   # "... for EIC Accelerator Challenges is"
+            - 'call offers a total indicative budget of\s*{EUR}'
+            - 'comprising\s*{EUR}\s*in\s*\d{4}'            # STEP Defence: amount for the WP year
+          parse: eur
+        call_type_budgets:
+          target: details.call_type_budgets
+          parse: eur_breakdown
+          level: call_type
+          items:
+            - {label: EIC Accelerator Open, pattern: '{EUR}\s+of the total\s+indicative budget will be allocated to EIC\s+Accelerator Open'}
+            - {label: EIC Accelerator Challenges, pattern: 'Accelerator Open and\s+{EUR}\s+to EIC\s+Accelerator Challenges'}
+        budget_statement:
+          target: details.budget_statement
+          parse: text
+          slice_from: '(?:The total indicative budget for|The EIC STEP Scale Up call offers a total indicative budget)'
+          slice_to: '\n\s*\n'
+          min_chars: 20
+          max_chars: 600
+        description:
+          parse: text
+          min_chars: 200
+          max_chars: 3000
+
+document_policy:
+  # Which documents a call links to, and what to do with each.
+  # Roles: call_specific (about ONE call), programme_level (shared work programme /
+  # guide sliced per call), boilerplate (T&C, grant agreement, legal texts: stored
+  # once, tagged, excluded from ordinary retrieval), other (unclassified pages:
+  # kept as links, fetched only if listed in fetch_roles).
+  link_fields: [conditions_links, description_links, support_links, destination_links, publication_documents]
+
+  ignore_url_patterns:
+    - "/submission/manage/"
+    - "mailto:"
+    - "javascript:"
+
+  call_specific_markers: ["call-fiche", "call-document", "call_document"]
+
+  # Link texts (regex, case-insensitive) that name a call-specific document.
+  call_specific_text_patterns: ['^\s*call\s+(document|fiche|text)', '^\s*(guidelines\s+for\s+applicants|twinning\s+fiche)']
+
+  # URLs (regex, searched) never fetched for any programme: status skipped_policy.
+  # The legacy participant portal answers 403 "Disallowed by robots.txt".
+  skip_url_patterns: ['ec\.europa\.eu/research/participants/']
+
+  boilerplate_url_patterns:
+    - "/opportunities/docs/2021-2027/common/"
+    - "/temp-form/"
+    - "eur-lex.europa.eu"
+    - "op.europa.eu"
+
+  programme_level_url_patterns:
+    - "/wp-call/"
+    - "work-programme"
+    - "work_programme"
+    - "/guidance/programme-guide"
+
+  # europa.eu "document" landing pages (ECCC, EIC, JUs) only offer the real file behind a link such as
+  # "Download (996.35 KB - PDF)". For call_specific / programme_level documents, the first link whose
+  # text matches is followed ONCE, on the same host only; the file is stored under the landing page's
+  # id with `resolved_url` in its metadata (both are cited).
+  follow_download_text_patterns: ['^\s*Download\s*\(']
+
+  fetch_roles: [call_specific, programme_level, boilerplate]
+  max_bytes: 60000000
+
+verification_policy:
+  # Per-record, per-field VERIFICATION: how many independent layers state the same value, and
+  # the resulting verdict. Read by projects/common/verification.py; written to each record as
+  # details.verification[field] = {status, value, layers, agreeing, agree_count, sources, basis,
+  # note, checked_at}.
+  #
+  # Layers: api (F&T search API), detail (F&T topic-detail endpoint), document (a call document or
+  # work programme the record links, or a work programme of its programme that names its topic id).
+  # api and detail come from the same portal backend (the detail payload repeats the search payload),
+  # so they count as ONE independent layer ("portal"); a document is the second independent layer.
+  #
+  # Verdicts:
+  #   confirmed      >= 2 independent layers agree, or (kind official_text) an official call
+  #                  document states it
+  #   single_source  one layer states it and nothing contradicts it
+  #   conflicting    layers disagree and no checked verdict resolves it
+  #   resolved       layers disagree and a CHECKED verdict (`verification_verdicts`, with source URLs
+  #                  and quotes) decides; both values stay in `layers`
+  #   absent         no layer states it
+  #
+  # RANGES: when sources disagree on a number or a date, no single value is picked.
+  # The verdict carries `range` = {min, max, primary, settled, values: [{value, layer, source, page?}]}
+  # and the record gets details.value_range[field] (same shape + status). The status stays `conflicting`
+  # unless an official source settles it (an official topic-page update notice, or a CHECKED verdict whose
+  # status is `resolved`): then `settled` is true and the settled value is `primary`; every other value
+  # stays listed. Context packs show the range and cite every value's source.
+  #
+  # Kinds:
+  #   numeric        amounts; agreement within `tolerance` (merge_extractions keeps agreeing document
+  #                  values in details.corroboration; disagreements are discrepancy gaps)
+  #   date           calendar date in Europe/Brussels (a time-of-day difference is NOT a conflict, it is
+  #                  reported in `note`); `all_dates` lists every cut-off, any one may match;
+  #                  `update_notices` (see deadline_date) can resolve a conflict with an official notice
+  #   numeric note:  a topic funding_amount equal to the call budget stated by the call document is
+  #                  confirmed at CALL level (`level: call_total`): the API repeats the call total
+  #   text_presence  the (normalised) value appears in a document the record used
+  #   text_overlap   at least `min_hits` of up to `probes` sentences (>= probe_min_chars) of the value
+  #                  appear in a document the record used
+  #   official_text  confirmed when the call document supplied the text (`document`); single_source when
+  #                  only the API text (`api`) exists
+  #   programme      confirmed when a used document belongs to the programme (URL marker below)
+  tolerance: 0.01
+  independent_groups: {api: portal, detail: portal, document: document}
+  fields:
+    title: {kind: text_presence}
+    description: {kind: text_overlap, probes: 5, probe_min_chars: 60, probe_max_chars: 120, min_hits: 2}
+    funding_amount: {kind: numeric}
+    details.topic_budget_eur: {kind: numeric}
+    details.call_budget_eur: {kind: numeric}
+    deadline_date:
+      kind: date
+      all_dates: details.deadline_dates
+      document: details.document_deadline
+      # A conflict is RESOLVED for the API when an official topic-page update (latest_updates) newer than
+      # the document mentions "deadline" and one of the API dates (day + month): the document predates it.
+      update_notices: details.latest_updates
+      notice_pattern: '(?i)deadline'
+    start_date: {kind: date, document: details.document_opening_date}
+    programme: {kind: programme}
+    eligibility:                # call fiche 'Eligibility' section, else the Horizon WP topic's 'Specific conditions'
+      kind: official_text
+      api: details.conditions
+      document: [details.document_eligibility, details.document_specific_conditions]
+  programme_markers:
+    default: '/docs/2021-2027/{key}/'          # F&T-hosted documents live under the programme's key
+    extra:                                      # documents hosted by agencies / joint undertakings
+      horizon: ['eic\.ec\.europa\.eu', 'eurohpc-ju\.europa\.eu', 'chips-ju\.europa\.eu', 'ihi\.europa\.eu',
+                'cbe\.europa\.eu', 'global-health-edctp3\.europa\.eu', 'eit\.europa\.eu', '/docs/2021-2027/euratom/']
+      edf: ['/docs/2021-2027/edip/']
+      digital: ['cybersecurity-centre\.europa\.eu', 'chips-ju\.europa\.eu']
+      erasmus: ['erasmus-plus\.ec\.europa\.eu']
+      euba: ['efsa\.europa\.eu']
+
+verification_verdicts:
+  # CHECKED verdicts for cross-layer disagreements (dates, budgets). Each entry was decided by reading
+  # the official sources (F&T topic page / detail endpoint, the call document, the work programme);
+  # nothing here is assumed. An entry applies to the record whose natural_key equals `key`, or matches
+  # the regex `key_pattern`, for `field`. It never changes the stored values: it adds the decision and
+  # the evidence to details.verification[field] (status becomes `resolved`, or `confirmed` when the
+  # check confirmed the stored value).
+  #
+  #   key | key_pattern   which record(s)
+  #   field             verification field name (deadline_date, funding_amount, details.call_budget_eur, ...)
+  #   status            resolved | confirmed | conflicting (still open after checking; needs a human)
+  #   decision          api | document | both | neither | open   — which layer's value is right
+  #   value             the value judged correct (optional when status is conflicting)
+  #   sources           [{url, quote?, page?}] — REQUIRED, at least one
+  #   checked_at        YYYY-MM-DD — REQUIRED
+  #   note              why
+  verdicts:
+    - key: EDF-EDIP-USI-2026-LS-IRA-MAB
+      field: funding_amount
+      status: resolved
+      decision: both
+      value: 180000000
+      checked_at: '2026-10-14'
+      note: >-
+        Not a conflict: the call document's total (EUR 184 500 000) includes EUR 180 000 000 from the voted
+        EU budget (footnote 8); the portal API lists the voted-budget part only. Both values are right, at
+        different scopes; the call budget (EUR 184.5M) stays in details.call_budget_eur.
+      sources:
+        - url: https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/edf/wp-call/2026/call-fiche_edf-edip-usi-2026-ls-ira_en.pdf
+          page: 10
+          quote: "The estimated available call budget is EUR 184 500 000 [8] ... [8] including EUR 180 000 000 from voted EU budget"
+        - url: https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/EDF-EDIP-USI-2026-LS-IRA-MAB
+          quote: "budgetOverview: 2026 = 180000000 (EDF Lump Sum Grants)"
+    - key: EDF-EDIP-USI-2027-LS-IRA-CUXS
+      field: funding_amount
+      status: resolved
+      decision: both
+      value: 80000000
+      checked_at: '2026-10-14'
+      note: >-
+        Not a conflict: the call document's total (EUR 82 000 000) includes EUR 80 000 000 from the voted
+        EU budget (footnote 8); the portal API lists the voted-budget part only.
+      sources:
+        - url: https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/edf/wp-call/2027/call-fiche_edf-edip-usi-2027-ls-ira_en.pdf
+          quote: "The estimated available call budget is EUR 82 000 000 [8] ... [8] including EUR 80 000 000 from voted EU budget"
+        - url: https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/EDF-EDIP-USI-2027-LS-IRA-CUXS
+          quote: "budgetOverview: 2027 = 80000000 (EDF Lump Sum Grants)"
+    - key_pattern: '^HORIZON-JU-EUROHPC-2026-(NAPT-11|NQKD-12|QEXP-14|SPT-10|TIPT-09|QTI-13)-01$'
+      field: funding_amount
+      status: confirmed
+      decision: api
+      checked_at: '2026-10-14'
+      note: >-
+        The EuroHPC JU Work Programme 2026 (Amendment 3) states only the TOTAL of the six FPA/SGA2 quantum
+        calls (EUR 119 million) and says the call details will be added later; the per-topic split exists only
+        in the portal API. The six API topic budgets (20 + 24 + 15 + 20 + 20 + 20) sum to exactly EUR 119
+        million, so the API values are consistent with the official total. Per-topic amount: single official
+        source (API) by construction.
+      sources:
+        - url: 'https://www.eurohpc-ju.europa.eu/document/download/b759cd90-bacc-4c58-938e-82d6df86b3bd_en?filename=Decision%2022.2026_Amend.%203%20%20to%20Work%20Programme%202026.pdf'
+          page: 23
+          quote: "In 2026, the Commission will transfer the management of the six SGA2 linked to six existing FPAs with a total budget Union contribution of EUR 119 Million from Horizon Europe."
+        - url: 'https://www.eurohpc-ju.europa.eu/document/download/b759cd90-bacc-4c58-938e-82d6df86b3bd_en?filename=Decision%2022.2026_Amend.%203%20%20to%20Work%20Programme%202026.pdf'
+          page: 24
+          quote: "A full call explanation of the process to sign these SGAs will be added to this Work Programme when it is agreed by the Governing Board."
+    - key: HORIZON-JU-EUROHPC-2026-QML-07-01
+      field: funding_amount
+      status: confirmed
+      decision: api
+      value: 6000000
+      checked_at: '2026-10-14'
+      note: The JU work programme's call table gives the topic EUR 6.00 million, equal to the API value.
+      sources:
+        - url: 'https://www.eurohpc-ju.europa.eu/document/download/b759cd90-bacc-4c58-938e-82d6df86b3bd_en?filename=Decision%2022.2026_Amend.%203%20%20to%20Work%20Programme%202026.pdf'
+          page: 32
+          quote: "HORIZON-JU-EUROHPC-2026-QML-07-01: Quantum Machine Learning — Research and Innovation Action (RIA) 6.00 ... Overall indicative budget 6.00"
+    - key: HORIZON-MSCA-2027-SE-01-01
+      field: deadline_date
+      status: conflicting
+      decision: open
+      checked_at: '2026-10-14'
+      note: >-
+        Checked, still open. The portal topic data (forthcoming, opening 2026-12-15) gives 15 April 2027 and
+        has no update notice; the MSCA work programme 2026-2027 (PDF re-published 2026-09-29) gives 13 April
+        2027 in both its call table and its call conditions. Neither source says it supersedes the other;
+        the call opens on 2026-12-15, when the topic page should be re-checked. Show both dates to users.
+      sources:
+        - url: https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities/topic-details/HORIZON-MSCA-2027-SE-01-01
+          quote: "deadlineDates: 2027-04-15 (status Forthcoming, planned opening 2026-12-15)"
+        - url: https://ec.europa.eu/info/funding-tenders/opportunities/docs/2021-2027/horizon/wp-call/2026-2027/wp-2-marie-sklodowska-curie-actions_horizon-2026-2027_en.pdf
+          quote: "HORIZON-MSCA-2027-SE-01 95.15 13 Apr 2027 ... Opening: 15 Dec 2026 Deadline(s): 13 Apr 2027"
+
+quality_policy:
+  # Quality policy per source, read by the enricher (gaps) and the store loader (gates).
+  # required_fields / required_any: a record missing them gets a `missing_required` gap (never dropped).
+  #   required_any is satisfied when ANY member is filled; budgets are kept at separate levels.
+  # coverage_floor: fraction of records that should have the field; below it raises an alert.
+  # min_records_ratio: a load with fewer records than this ratio of the previous one is REJECTED
+  #   (the previous snapshot stays published); overrides store_policy's default.
+  ft_portal:
+    required_fields: [title, status, deadline_date, source_url, description]
+    required_any:
+      budget: [funding_amount, details.topic_budget_eur, details.call_budget_eur]
+    coverage_floor: {title: 1.0, status: 1.0, deadline_date: 1.0, source_url: 1.0, description: 0.98, budget: 0.98}
+    min_records_ratio: 0.7
+  ft_cascade:
+    required_fields: [title, status, deadline_date, source_url, description]
+    required_any:
+      budget: [funding_amount]
+    coverage_floor: {title: 1.0, status: 1.0, source_url: 1.0, deadline_date: 0.95, description: 0.9, budget: 0.8}
+    min_records_ratio: 0.5     # project-run calls come and go in small numbers
+  ft_europeaid:
+    # The type-2 payload has no description: the texts are the published documents.
+    required_fields: [title, status, source_url]
+    required_any:
+      budget: [funding_amount]
+    coverage_floor: {title: 1.0, status: 1.0, source_url: 1.0, budget: 0.9}
+    min_records_ratio: 0.4     # ~20 live calls: a few closing is a large ratio

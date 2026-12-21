@@ -29,6 +29,7 @@ from ragas.metrics import (
     LLMContextPrecisionWithReference,
     faithfulness,
     context_recall,
+    answer_correctness,
 )
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_ollama import ChatOllama, OllamaEmbeddings
@@ -51,19 +52,31 @@ ANSWER_RELEVANCY_STRICTNESS = int(os.getenv("ANSWER_RELEVANCY_STRICTNESS", "3"))
 RAG_API_URL = os.environ["RAG_API_URL"]  # via orquestrador (RAG não exposto)
 ORCHESTRATOR_AVALIACAO_URL = os.environ["ORCHESTRATOR_AVALIACAO_URL"]
 ORCHESTRATOR_TIMEOUT = int(os.environ["ORCHESTRATOR_TIMEOUT"])
+ORCHESTRATOR_RETRIES = int(os.environ["ORCHESTRATOR_RETRIES"])
+ORCHESTRATOR_RETRY_DELAY = int(os.environ["ORCHESTRATOR_RETRY_DELAY"])
 
 # Ficheiros de Estado (tests/qa_generation/output/, já gitignored)
 QA_GENERATION_OUTPUT_DIR = SCRIPT_DIR / "qa_generation" / "output"
-GROUND_TRUTH_FILE = QA_GENERATION_OUTPUT_DIR / "ragas_ground_truth.json"
-TEST_DATASET_FILE = QA_GENERATION_OUTPUT_DIR / "ragas_test_dataset.json"
-RESULTS_CSV = QA_GENERATION_OUTPUT_DIR / "ragas_evaluation_results.csv"
+def _caminho(variavel: str, padrao: Path) -> Path:
+    """Optional override of a state file by environment variable (relative paths start at the repository root).
+    Unset or empty: the default, so a plain run behaves exactly as before."""
+    valor = os.getenv(variavel, "").strip()
+    if not valor:
+        return padrao
+    caminho = Path(valor)
+    return caminho if caminho.is_absolute() else BASE_DIR / caminho
+
+
+GROUND_TRUTH_FILE = _caminho("RAGAS_GROUND_TRUTH_FILE", QA_GENERATION_OUTPUT_DIR / "ragas_ground_truth.json")
+TEST_DATASET_FILE = _caminho("RAGAS_TEST_DATASET_FILE", QA_GENERATION_OUTPUT_DIR / "ragas_test_dataset.json")
+RESULTS_CSV = _caminho("RAGAS_RESULTS_CSV", QA_GENERATION_OUTPUT_DIR / "ragas_evaluation_results.csv")
 LOGS_DIR = QA_GENERATION_OUTPUT_DIR / "logs"
 JUIZ_CACHE_DIR = Path(tempfile.gettempdir()) / "chatbot-cisuc-ragas-cache-juiz"
 
 # "context_precision_topk": renomeada de propósito - avalia só os
 # CONTEXT_PRECISION_TOP_K contextos melhor rankeados, não os 15 do RAG_TOP_K de
 # produção, por isso não é comparável a corridas antigas da métrica original.
-METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy"]
+METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy", "answer_correctness"]
 
 if LLM_PROVIDER == "openai":
     openai_api_key = os.environ["OPENAI_API_KEY"]
@@ -197,21 +210,31 @@ def fase_2_executar_rag_local():
         
         # Resposta e contextos vêm da mesma chamada ao pipeline de produção
         alvos, contexts, answer, erro = [], [], "", None
-        try:
-            resp = requests.post(ORCHESTRATOR_AVALIACAO_URL, json={"pergunta": pergunta}, timeout=ORCHESTRATOR_TIMEOUT)
-            resp.raise_for_status()
+        # Falhas transitórias (timeout, 5xx, ligação cortada pelo Ollama partilhado) repetem-se até
+        # ORCHESTRATOR_RETRIES vezes; um 4xx é erro do pedido e não se repete.
+        for tentativa in range(1, ORCHESTRATOR_RETRIES + 2):
+            erro = None
             try:
-                dados_resp = resp.json()
-            except ValueError as e:
-                raise RuntimeError(
-                    f"resposta não é JSON válido (status={resp.status_code}, "
-                    f"content-type={resp.headers.get('Content-Type')!r}, elapsed={resp.elapsed}, "
-                    f"body[:200]={resp.text[:200]!r}): {e}"
-                ) from e
-            alvos, contexts, answer = dados_resp["alvos"], dados_resp["contexts"], dados_resp["response"].strip()
-        except Exception as e:
-            erro = str(e)
-            print(f"   [ERRO ORQUESTRADOR] {e}")
+                resp = requests.post(ORCHESTRATOR_AVALIACAO_URL, json={"pergunta": pergunta}, timeout=ORCHESTRATOR_TIMEOUT)
+                resp.raise_for_status()
+                try:
+                    dados_resp = resp.json()
+                except ValueError as e:
+                    raise RuntimeError(
+                        f"resposta não é JSON válido (status={resp.status_code}, "
+                        f"content-type={resp.headers.get('Content-Type')!r}, elapsed={resp.elapsed}, "
+                        f"body[:200]={resp.text[:200]!r}): {e}"
+                    ) from e
+                alvos, contexts, answer = dados_resp["alvos"], dados_resp["contexts"], dados_resp["response"].strip()
+                break
+            except Exception as e:
+                erro = str(e)
+                print(f"   [ERRO ORQUESTRADOR] {e}")
+                estado = getattr(getattr(e, "response", None), "status_code", None)
+                if (estado is not None and estado < 500) or tentativa > ORCHESTRATOR_RETRIES:
+                    break
+                print(f"   [REPETIR {tentativa}/{ORCHESTRATOR_RETRIES}] a aguardar {ORCHESTRATOR_RETRY_DELAY}s")
+                time.sleep(ORCHESTRATOR_RETRY_DELAY)
 
         ragas_dataset.append({
             "question": pergunta,
@@ -302,6 +325,7 @@ def fase_3_avaliar_com_ragas():
                 context_recall,
                 faithfulness,
                 answer_relevancy_cfg,
+                answer_correctness,
             ],
             llm=juiz_llm_ragas,
             embeddings=juiz_embeddings,

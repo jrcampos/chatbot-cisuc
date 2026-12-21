@@ -1,0 +1,96 @@
+# FCT (Fundação para a Ciência e a Tecnologia): open and scheduled national calls from fct.pt/concursos.
+# Everything this source declares; a policy it omits comes from common/config/source_defaults.yaml.
+
+sources:
+  - name: "fct"
+    plugin: "external_sources.projects.fct.calls:FCTCalls"
+    record_kind: "call"
+    base_url: "https://www.fct.pt/concursos/"
+    description: "FCT (Portugal): open and scheduled calls for R&D projects, fellowships, scientific employment, infrastructures, awards and international programmes"
+    licence: "Public-administration information published by FCT, I.P. (no reuse terms published); reused with attribution and a link to the call page"
+    attribution: "Source: FCT — Fundação para a Ciência e a Tecnologia (fct.pt)"
+    source_page: {kind: "call_page", title: "FCT call page"}
+
+specs:
+  fields:
+    # Field spec of an FCT call page payload (built by calls.py).
+    source: fct
+    timezone: Europe/Lisbon
+    transform_modules: [external_sources.projects.fct.calls]
+
+    finalizers: [derive_status]
+
+    fields:
+      url:
+        - {to: natural_key, parse: [fct_key]}
+        - {to: source_url, parse: [strip]}
+      title: [{to: title, parse: [strip]}]
+      tab:
+        - {to: status, parse: [{map: {mapping: {open: open, scheduled: forthcoming}}}]}
+        - {to: details.source_status, parse: [strip]}
+      sections:
+        - {to: description, parse: [fct_sections]}
+        - {to: details.summary, parse: [{get: {path: Resumo}}, html_to_text], may_be_empty: true}
+        - {to: details.eligibility, parse: [{get: {path: Quem pode concorrer}}, html_to_text], may_be_empty: true}
+        - {to: details.selection_criteria, parse: [{get: {path: Critérios de Seleção}}, html_to_text], may_be_empty: true}
+        - {to: details.how_to_apply, parse: [{get: {path: Como concorrer}}, html_to_text], may_be_empty: true}
+        - {to: details.contacts, parse: [{get: {path: Contactos}}, html_to_text], may_be_empty: true}
+      timeline:
+        - {to: start_date, parse: [{get: {path: Abertura de candidaturas}}, date_text]}
+        - {to: deadline_date, parse: [{get: {path: Encerramento das candidaturas}}, date_text]}
+        - {to: details.timeline, parse: [deep_clean]}
+      documents: [{to: details.document_links, parse: [deep_clean]}]
+      apply_url: [{to: details.apply_url, parse: [strip]}]
+
+  calendar:
+    # Field spec of a call announced in FCT's annual calendar and not listed yet (a table row, built by
+    # calls.py). The calendar gives months, not days: the periods are kept as written.
+    source: fct
+    transform_modules: [external_sources.projects.fct.calls]
+
+    fields:
+      kind: {ignore: "payload shape (calendar), picks the field spec"}
+      title:
+        - {to: natural_key, parse: [fct_calendar_key]}
+        - {to: title, parse: [strip]}
+      url: [{to: source_url, parse: [strip]}]
+      state:
+        - {to: status, parse: [strip]}
+        - {to: details.source_status, parse: [strip]}
+      notice: [{to: details.expected_notice, parse: [strip], may_be_empty: true}]
+      description: [{to: description, parse: [strip]}]
+      submission: [{to: details.expected_submission, parse: [strip], may_be_empty: true}]
+      results: [{to: details.expected_results, parse: [strip], may_be_empty: true}]
+
+programmes:
+  # FCT call types (fct.pt/wp-json/FCT/types/calls, top level). `id` is the listing's `type` filter.
+  programmes:
+    bolsas: {id: 6, label: "FCT — Bolsas"}
+    emprego_cientifico: {id: 4, label: "FCT — Emprego Científico"}
+    projetos: {id: 2, label: "FCT — Projetos I&D"}
+    instituicoes: {id: 5, label: "FCT — Instituições I&D"}
+    infraestruturas: {id: 1, label: "FCT — Infraestruturas"}
+    premios: {id: 3, label: "FCT — Prémios"}
+    internacional: {id: 9, label: "FCT — Internacional"}
+    outros: {id: 7, label: "FCT — Outros Apoios"}
+
+document_policy:
+  # The call notice ("Aviso de Abertura") is fetched and cited; the other documents are kept as links.
+  link_fields: [document_links]
+  ignore_url_patterns: ["mailto:", "javascript:"]
+  call_specific_markers: []
+  call_specific_text_patterns: ['^\s*aviso']
+  boilerplate_url_patterns: []
+  programme_level_url_patterns: []
+  fetch_roles: [call_specific]
+  max_bytes: 60000000
+
+verification_policy:
+  # One layer (the call page) plus the call notice when it is read.
+  tolerance: 0.01
+  timezone: Europe/Lisbon
+  independent_groups: {api: page, document: document}
+  fields:
+    title: {kind: text_presence}
+    description: {kind: text_overlap, probes: 5, probe_min_chars: 60, probe_max_chars: 120, min_hits: 2}
+    deadline_date: {kind: date}

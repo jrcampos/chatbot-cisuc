@@ -9,210 +9,181 @@ Este script implementa a avaliação formal usando a framework Ragas:
 
 import os
 import json
-import glob
+import argparse
+import logging
 import random
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 import requests
 import pandas as pd
-from dotenv import load_dotenv
 from datasets import Dataset
 from ragas import evaluate
+from ragas.cache import DiskCacheBackend
+from ragas.llms.base import LangchainLLMWrapper
 from ragas.run_config import RunConfig
 from ragas.metrics import (
+    AnswerRelevancy,
+    LLMContextPrecisionWithReference,
     faithfulness,
-    answer_relevancy,
-    context_precision,
-    context_recall
+    context_recall,
 )
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import JsonOutputParser
+from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_core.callbacks import BaseCallbackHandler
 
-# Carregar variáveis de ambiente
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-BASE_DIR = os.path.dirname(SCRIPT_DIR)
-load_dotenv(os.path.join(BASE_DIR, "configs", "settings.env"))
-load_dotenv(os.path.join(BASE_DIR, ".env"))
+SCRIPT_DIR = Path(__file__).resolve().parent
+BASE_DIR = SCRIPT_DIR.parent
 
 # Configurações de API
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-RAG_API_URL = os.getenv("RAG_API_URL", "http://127.0.0.1:8001/query")
-ORCHESTRATOR_API_URL = os.getenv("ORCHESTRATOR_API_URL", "http://127.0.0.1:8080/chat")
+LLM_PROVIDER = os.environ["LLM_PROVIDER"].strip().lower()
+MODEL_EVALUATOR = os.environ["MODEL_EVALUATOR"]
+MODEL_EMBEDDINGS_EVALUATOR = os.environ["MODEL_EMBEDDINGS_EVALUATOR"]
+EVALUATOR_TEMPERATURE = float(os.environ["EVALUATOR_TEMPERATURE"])
+RAGAS_TIMEOUT = int(os.environ["RAGAS_TIMEOUT"])
+RAGAS_MAX_WORKERS = int(os.environ["RAGAS_MAX_WORKERS"])
 
-# Ficheiros de Estado
-GROUND_TRUTH_FILE = "ragas_ground_truth.json"
-TEST_DATASET_FILE = "ragas_test_dataset.json"
-RESULTS_CSV = "ragas_evaluation_results.csv"
+RAGAS_MAX_RETRIES = int(os.getenv("RAGAS_MAX_RETRIES", "3"))
+CONTEXT_PRECISION_TOP_K = int(os.getenv("CONTEXT_PRECISION_TOP_K", "5"))
+ANSWER_RELEVANCY_STRICTNESS = int(os.getenv("ANSWER_RELEVANCY_STRICTNESS", "3"))
+RAG_API_URL = os.environ["RAG_API_URL"]  # via orquestrador (RAG não exposto)
+ORCHESTRATOR_AVALIACAO_URL = os.environ["ORCHESTRATOR_AVALIACAO_URL"]
+ORCHESTRATOR_TIMEOUT = int(os.environ["ORCHESTRATOR_TIMEOUT"])
 
-# ========================================================
-# CONFIGURAÇÃO DE AMOSTRAGEM (ALVO: 200 PERGUNTAS)
-# Podes alterar estes números livremente!
-# ========================================================
-META_PERGUNTAS = {
-    "Grupos": 20,
-    "Pessoas": 70,
-    "Projetos": 60,
-    "Institucional": 20,
-    "Estrategico": 30
-}
+# Ficheiros de Estado (tests/qa_generation/output/, já gitignored)
+QA_GENERATION_OUTPUT_DIR = SCRIPT_DIR / "qa_generation" / "output"
+GROUND_TRUTH_FILE = QA_GENERATION_OUTPUT_DIR / "ragas_ground_truth.json"
+TEST_DATASET_FILE = QA_GENERATION_OUTPUT_DIR / "ragas_test_dataset.json"
+RESULTS_CSV = QA_GENERATION_OUTPUT_DIR / "ragas_evaluation_results.csv"
+LOGS_DIR = QA_GENERATION_OUTPUT_DIR / "logs"
+JUIZ_CACHE_DIR = Path(tempfile.gettempdir()) / "chatbot-cisuc-ragas-cache-juiz"
 
-if not OPENAI_API_KEY:
-    print("[ERRO] OPENAI_API_KEY não encontrada no .env!")
-    exit()
+# "context_precision_topk": renomeada de propósito - avalia só os
+# CONTEXT_PRECISION_TOP_K contextos melhor rankeados, não os 15 do RAG_TOP_K de
+# produção, por isso não é comparável a corridas antigas da métrica original.
+METRICAS = ["context_precision_topk", "context_recall", "faithfulness", "answer_relevancy"]
 
-juiz_llm = ChatOpenAI(model="gpt-5.4", temperature=0.2, api_key=OPENAI_API_KEY)
-juiz_embeddings = OpenAIEmbeddings(model="text-embedding-3-small", api_key=OPENAI_API_KEY)
+if LLM_PROVIDER == "openai":
+    openai_api_key = os.environ["OPENAI_API_KEY"]
+    if not openai_api_key:
+        print("[ERRO] OPENAI_API_KEY não encontrada em secrets/evaluation.env!")
+        exit()
+    juiz_llm = ChatOpenAI(model=MODEL_EVALUATOR, temperature=EVALUATOR_TEMPERATURE, api_key=openai_api_key)
+    juiz_embeddings = OpenAIEmbeddings(model=MODEL_EMBEDDINGS_EVALUATOR, api_key=openai_api_key)
+elif LLM_PROVIDER == "ollama":
+    ollama_url = os.environ["OLLAMA_URL"]
+    juiz_llm = ChatOllama(base_url=ollama_url, model=MODEL_EVALUATOR, temperature=EVALUATOR_TEMPERATURE, truncate=False)
+    juiz_embeddings = OllamaEmbeddings(base_url=ollama_url, model=MODEL_EMBEDDINGS_EVALUATOR)
+else:
+    raise ValueError(f"LLM_PROVIDER inválido: {LLM_PROVIDER!r}. Valores suportados: 'openai' ou 'ollama'.")
 
+# RunConfig único, partilhado entre o wrapper do LLM e o evaluate():
+# max_retries explícito em vez do default do Ragas
+# (10) - as falhas de parsing do juiz local são deterministicas, repetir até
+# 10x só desperdiça chamadas sem salvar a linha.
+JUIZ_RUN_CONFIG = RunConfig(timeout=RAGAS_TIMEOUT, max_workers=RAGAS_MAX_WORKERS, max_retries=RAGAS_MAX_RETRIES)
 
-def agrupar_ficheiros():
-    """Identifica e categoriza corretamente os ficheiros (Corrigido para ficheiros enriquecidos)."""
-    pasta_enriched = os.path.join(BASE_DIR, "enriched_output")
-    pasta_data = os.path.join(BASE_DIR, "data")
+# Cache de disco do próprio Ragas: chamadas idênticas (mesma pergunta+contexto+
+# resposta) em reexecuções não são repetidas. Único item do plano sem nenhuma
+# contrapartida de qualidade - só evita refazer trabalho já feito.
+juiz_llm_ragas = LangchainLLMWrapper(
+    langchain_llm=juiz_llm,
+    run_config=JUIZ_RUN_CONFIG,
+    cache=DiskCacheBackend(cache_dir=str(JUIZ_CACHE_DIR)),
+)
 
-    ficheiros_enriquecidos = glob.glob(f"{pasta_enriched}/*.md") if os.path.exists(pasta_enriched) else []
-    nomes_originais_ja_enriquecidos = [os.path.basename(c).replace("enriched_", "") for c in ficheiros_enriquecidos if os.path.basename(c).startswith("enriched_")]
+@dataclass
+class ContextPrecisionTopK(LLMContextPrecisionWithReference):
+    """context_precision avaliado só nos `top_k` contextos mais bem rankeados
+    (a ordem já vem por relevância do round-robin do Orchestrator, ver
+    intercalar_resultados). Não altera o RAG_TOP_K=15 de produção nem os
+    contextos vistos por faithfulness/context_recall - corta apenas o maior
+    item de custo do juiz (uma chamada ao juiz por contexto). Isto muda o
+    valor computado (precision@top_k, não comparável a corridas antigas da
+    métrica original), por isso tem nome próprio em vez de reusar
+    'context_precision'."""
 
-    ficheiros_brutos = []
-    if os.path.exists(pasta_data):
-        for root, dirs, files in os.walk(pasta_data):
-            if "api" in dirs:
-                dirs.remove("api")  
-            for file in files:
-                if file.endswith(".md") and file not in nomes_originais_ja_enriquecidos:
-                    ficheiros_brutos.append(os.path.join(root, file))
+    name: str = "context_precision_topk"
+    top_k: int = CONTEXT_PRECISION_TOP_K
 
-    todos_ficheiros = ficheiros_enriquecidos + ficheiros_brutos
-    categorias = {"grupos": [], "pessoas": [], "projetos": [], "institucional": []}
-    
-    for f in todos_ficheiros:
-        nome = os.path.basename(f).lower()
-        # A ordem destes IFs é crucial para não classificar pessoas enriquecidas como grupos
-        if "api-user" in nome or "user" in nome or "pessoa" in nome:
-            categorias["pessoas"].append(f)
-        elif "project" in nome:
-            categorias["projetos"].append(f)
-        elif nome.startswith("enriched_"):
-            categorias["grupos"].append(f)
-        else:
-            categorias["institucional"].append(f)
-            
-    return categorias
-
-
-def gerar_qas_em_lotes(topico, ficheiros, instrucao_base, meta_perguntas, max_ficheiros_por_lote=4):
-    """
-    Divide os ficheiros em lotes menores e faz múltiplos pedidos à OpenAI 
-    até atingir a meta exata de perguntas pedida para este tópico.
-    """
-    resultados = []
-    if not ficheiros or meta_perguntas <= 0:
-        return resultados
-        
-    random.shuffle(ficheiros)
-    
-    # Criar sub-listas (lotes) de ficheiros
-    lotes = [ficheiros[i:i + max_ficheiros_por_lote] for i in range(0, len(ficheiros), max_ficheiros_por_lote)]
-    
-    # Quantas perguntas vamos pedir por cada lote?
-    perguntas_por_lote = max(1, meta_perguntas // len(lotes)) if lotes else meta_perguntas
-    perguntas_geradas = 0
-    
-    for i, lote in enumerate(lotes):
-        faltam = meta_perguntas - perguntas_geradas
-        if faltam <= 0:
-            break
-            
-        # No último lote, pedimos exatamente o resto que falta para bater certo
-        qtd_pedir = faltam if i == len(lotes) - 1 else min(perguntas_por_lote, faltam)
-        
-        contexto = ""
-        for f_path in lote:
-            with open(f_path, "r", encoding="utf-8") as f:
-                # Limite seguro de 3000 caracteres por ficheiro no lote
-                contexto += f"\n\n--- Doc: {os.path.basename(f_path)} ---\n" + f.read()[:3000] 
-        
-        prompt_dataset = ChatPromptTemplate.from_messages([
-            ("system", """És um Arquiteto de Testes de Qualidade.
-            Baseado EXCLUSIVAMENTE no texto fornecido, {instrucao_base}
-            Gera EXATAMENTE {qtd_pedir} perguntas.
-            
-            Devolve ESTRITAMENTE em formato JSON com esta estrutura:
-            {{
-                "qa_pairs": [
-                    {{
-                        "dificuldade": "facil", 
-                        "topico": "{topico}",
-                        "question": "...", 
-                        "ground_truth": "..."
-                    }}
-                ] 
-            }}
-            """),
-            ("human", "{contexto}")
-        ])
-
-        cadeia = prompt_dataset | juiz_llm | JsonOutputParser()
-        
-        print(f" -> [{topico}] A processar Lote {i+1}/{len(lotes)} (a pedir {qtd_pedir} QAs)...")
-        try:
-            res = cadeia.invoke({
-                "contexto": contexto,
-                "instrucao_base": instrucao_base,
-                "qtd_pedir": str(qtd_pedir),
-                "topico": topico
-            })
-            pares = res.get("qa_pairs", [])
-            resultados.extend(pares)
-            perguntas_geradas += len(pares)
-        except Exception as e:
-            print(f"   [ERRO] Falha no lote {i+1}: {e}")
-            
-    return resultados
+    def _get_row_attributes(self, row):
+        user_input, retrieved_contexts, reference = super()._get_row_attributes(row)
+        return user_input, retrieved_contexts[: self.top_k], reference
 
 
-def fase_1_gerar_ground_truth():
-    """Gera as perguntas iterando por lotes para cobrir todas as metas estabelecidas."""
-    print("\n--- FASE 1: GERAÇÃO DO GROUND TRUTH (EM LOTES) ---")
-    categorias = agrupar_ficheiros()
-    
-    print(f"Ficheiros Categorizados Corretamente: {len(categorias['grupos'])} Grupos, {len(categorias['pessoas'])} Pessoas, {len(categorias['projetos'])} Projetos, {len(categorias['institucional'])} Institucional.")
+context_precision_topk = ContextPrecisionTopK()
+answer_relevancy_cfg = AnswerRelevancy(strictness=ANSWER_RELEVANCY_STRICTNESS)
 
-    random.seed(42)
-    dataset_final = []
 
-    # 1. GRUPOS
-    instrucao = "Foca-te nas áreas de pesquisa principais, investigadores associados e objetivos gerais destes grupos de investigação."
-    dataset_final.extend(gerar_qas_em_lotes("Grupos", categorias['grupos'], instrucao, META_PERGUNTAS["Grupos"], max_ficheiros_por_lote=2))
+class RegistoChamadasJuiz(BaseCallbackHandler):
+    """Grava uma linha JSON por chamada ao juiz: saída bruta (ou erro), para ver porque é que o RAGAS devolve NaN."""
 
-    # 2. PESSOAS
-    instrucao = "Foca-te exclusivamente nos interesses de pesquisa, cargos que ocupam ou publicações dos investigadores mencionados. Cobre várias pessoas diferentes."
-    dataset_final.extend(gerar_qas_em_lotes("Pessoas", categorias['pessoas'], instrucao, META_PERGUNTAS["Pessoas"], max_ficheiros_por_lote=6))
+    def __init__(self, caminho: Path):
+        self.caminho = caminho
+        self._inicio: dict = {}
 
-    # 3. PROJETOS
-    instrucao = "Foca-te no objetivo, financiamento, acrónimo ou consórcio dos projetos mencionados. Cobre projetos diferentes."
-    dataset_final.extend(gerar_qas_em_lotes("Projetos", categorias['projetos'], instrucao, META_PERGUNTAS["Projetos"], max_ficheiros_por_lote=6))
+    def _escrever(self, registo: dict) -> None:
+        with self.caminho.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(registo, ensure_ascii=False) + "\n")
 
-    # 4. INSTITUCIONAL
-    instrucao = "Gera perguntas genéricas sobre o centro CISUC (ex: história, localização, estatísticas, laboratórios)."
-    dataset_final.extend(gerar_qas_em_lotes("Institucional", categorias['institucional'], instrucao, META_PERGUNTAS["Institucional"], max_ficheiros_por_lote=4))
+    def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
+        self._inicio[str(run_id)] = time.time()
 
-    # 5. ESTRATÉGICO
-    ficheiros_estrategicos = categorias['grupos'][:4] + categorias['projetos'][:6] + categorias['pessoas'][:6]
-    instrucao = "Gera perguntas ESTRATÉGICAS que exijam cruzar dados (Ex: Que projetos pertencem a determinado grupo? Em que projetos trabalha o investigador X?). Dificuldade deve ser obrigatoriamente 'dificil'."
-    dataset_final.extend(gerar_qas_em_lotes("Estrategico", ficheiros_estrategicos, instrucao, META_PERGUNTAS["Estrategico"], max_ficheiros_por_lote=8))
+    def on_llm_end(self, response, *, run_id, **kwargs):
+        geracoes = response.generations[0] if response.generations else []
+        self._escrever({
+            "run_id": str(run_id),
+            "seg": round(time.time() - self._inicio.pop(str(run_id), time.time()), 2),
+            "estado": "ok",
+            "saida": geracoes[0].text if geracoes else "",
+        })
 
-    if dataset_final:
-        with open(GROUND_TRUTH_FILE, "w", encoding="utf-8") as f:
-            json.dump({"qa_pairs": dataset_final}, f, indent=4, ensure_ascii=False)
-        print(f"\n✅ SUCESSO! Total de {len(dataset_final)} QAs gerados e guardados em {GROUND_TRUTH_FILE}")
-    else:
-        print("[ERRO] Não foi possível gerar nenhuma pergunta.")
+    def on_llm_error(self, error, *, run_id, **kwargs):
+        self._escrever({
+            "run_id": str(run_id),
+            "seg": round(time.time() - self._inicio.pop(str(run_id), time.time()), 2),
+            "estado": "erro",
+            "erro": f"{type(error).__name__}: {error}",
+        })
+
+
+def ativar_logs_juiz() -> tuple[Path, Path]:
+    """Logs da execução: texto do logger 'ragas' (erros de Job com tipo e mensagem) e JSONL das chamadas ao juiz."""
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    carimbo = datetime.now().strftime("%Y%m%d_%H%M%S")
+    caminho_txt = LOGS_DIR / f"ragas_{carimbo}.log"
+    caminho_jsonl = LOGS_DIR / f"juiz_{carimbo}.jsonl"
+
+    handler = logging.FileHandler(caminho_txt, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logger_ragas = logging.getLogger("ragas")
+    logger_ragas.setLevel(logging.INFO)
+    logger_ragas.addHandler(handler)
+
+    juiz_llm.callbacks = [RegistoChamadasJuiz(caminho_jsonl)]
+    return caminho_txt, caminho_jsonl
+
+
+def resumir_juiz(caminho_jsonl: Path, df) -> None:
+    """Resumo no terminal: falhas do juiz por tipo e linhas NaN por métrica."""
+    registos = [json.loads(l) for l in caminho_jsonl.read_text(encoding="utf-8").splitlines() if l.strip()]
+    erros = [r for r in registos if r["estado"] == "erro"]
+    print(f"\nChamadas ao juiz: {len(registos)} (erros: {len(erros)})")
+    for r in erros[:5]:
+        print(f"   erro: {r['erro'][:200]}")
+    print("Linhas NaN por métrica:")
+    for m in METRICAS:
+        print(f"   {m}: {int(df[m].isna().sum())}")
 
 
 def fase_2_executar_rag_local():
     print("\n--- FASE 2: EXECUTAR TESTES NO SISTEMA LOCAL (OLLAMA) ---")
-    
+    print(f"Orquestrador: {ORCHESTRATOR_AVALIACAO_URL}")
+
     if not os.path.exists(GROUND_TRUTH_FILE):
-        print(f"[ERRO] {GROUND_TRUTH_FILE} não existe. Corre a Fase 1 primeiro.")
+        print(f"[ERRO] {GROUND_TRUTH_FILE} não existe. Corre tests/qa_generation/generate_ground_truth.py primeiro.")
         return
 
     with open(GROUND_TRUTH_FILE, "r", encoding="utf-8") as f:
@@ -224,29 +195,30 @@ def fase_2_executar_rag_local():
         pergunta = item["question"]
         print(f"[{i}/{len(qa_pairs)}] ({item.get('topico', 'Geral')} - {item['dificuldade']}): {pergunta[:60]}...")
         
-        # 1. Obter os Chunks (Contexts)
-        contexts = []
+        # Resposta e contextos vêm da mesma chamada ao pipeline de produção
+        alvos, contexts, answer, erro = [], [], "", None
         try:
-            resp_rag = requests.post(RAG_API_URL, json={"query": pergunta, "top_k": 5}, timeout=10)
-            if resp_rag.status_code == 200:
-                contexts = [c.get("text") for c in resp_rag.json().get("results", [])]
+            resp = requests.post(ORCHESTRATOR_AVALIACAO_URL, json={"pergunta": pergunta}, timeout=ORCHESTRATOR_TIMEOUT)
+            resp.raise_for_status()
+            try:
+                dados_resp = resp.json()
+            except ValueError as e:
+                raise RuntimeError(
+                    f"resposta não é JSON válido (status={resp.status_code}, "
+                    f"content-type={resp.headers.get('Content-Type')!r}, elapsed={resp.elapsed}, "
+                    f"body[:200]={resp.text[:200]!r}): {e}"
+                ) from e
+            alvos, contexts, answer = dados_resp["alvos"], dados_resp["contexts"], dados_resp["response"].strip()
         except Exception as e:
-            print(f"   [AVISO RAG] {e}")
-
-        # 2. Obter a Resposta do LLM (Answer)
-        answer = ""
-        try:
-            with requests.post(ORCHESTRATOR_API_URL, json={"pergunta": pergunta}, stream=True, timeout=60) as r:
-                for chunk in r.iter_content(chunk_size=None, decode_unicode=True):
-                    if chunk:
-                        answer += chunk
-        except Exception as e:
-             answer = f"[ERRO NO ORQUESTRADOR]: {e}"
+            erro = str(e)
+            print(f"   [ERRO ORQUESTRADOR] {e}")
 
         ragas_dataset.append({
             "question": pergunta,
-            "answer": answer.strip(),
+            "answer": answer,
             "contexts": contexts,
+            "alvos": alvos,
+            "erro": erro,
             "ground_truth": item["ground_truth"],
             "dificuldade": item["dificuldade"],
             "topico": item.get("topico", "N/A")
@@ -254,7 +226,34 @@ def fase_2_executar_rag_local():
 
     with open(TEST_DATASET_FILE, "w", encoding="utf-8") as f:
         json.dump(ragas_dataset, f, indent=4, ensure_ascii=False)
+
+    sucessos = sum(1 for d in ragas_dataset if d["erro"] is None)
+    if qa_pairs and sucessos == 0:
+        print(f"[ERRO] As {len(qa_pairs)} perguntas falharam no Orquestrador — nenhuma resposta coletada. "
+              f"Verifica ORCHESTRATOR_AVALIACAO_URL e se o container orchestrator está saudável.")
+        raise SystemExit(1)
     print(f"[OK] Respostas recolhidas! Dataset pronto para o Ragas em {TEST_DATASET_FILE}")
+
+
+def amostra_estratificada(dados: list[dict], tamanho: int, seed: int = 42) -> list[dict]:
+    """Amostra proporcional por 'topico', seed fixa. Substitui o corte cru
+    `dados[:tamanho]`: o ground truth está ordenado por categoria, então
+    RAGAS_LIMITE=20 avaliava só a primeira categoria (Grupos), não uma amostra
+    representativa. Usada só nas corridas de depuração/iteração - a corrida
+    oficial (sem RAGAS_LIMITE) continua a avaliar as 508 linhas completas."""
+    if tamanho >= len(dados):
+        return dados
+    rng = random.Random(seed)
+    por_topico: dict[str, list[dict]] = {}
+    for d in dados:
+        por_topico.setdefault(d.get("topico", "N/A"), []).append(d)
+    proporcao = tamanho / len(dados)
+    amostra = []
+    for grupo in por_topico.values():
+        n = min(len(grupo), max(1, round(len(grupo) * proporcao)))
+        amostra.extend(rng.sample(grupo, n))
+    rng.shuffle(amostra)
+    return amostra[:tamanho]
 
 
 def fase_3_avaliar_com_ragas():
@@ -265,7 +264,21 @@ def fase_3_avaliar_com_ragas():
         return
 
     with open(TEST_DATASET_FILE, "r", encoding="utf-8") as f:
-        dados = json.load(f)
+        dados_todos = json.load(f)
+
+    # Perguntas sem resposta do orquestrador (timeout, erro HTTP) não são avaliáveis
+    dados = [d for d in dados_todos if not d.get("erro")]
+    print(f"A excluir {len(dados_todos) - len(dados)} perguntas com erro do orquestrador.")
+
+    if not dados:
+        print("[ERRO] Nenhuma pergunta avaliável (todas tiveram erro na Fase 2). A abortar sem chamar o RAGAS.")
+        raise SystemExit(1)
+
+    # Para depuração: RAGAS_LIMITE=20 avalia uma amostra estratificada por
+    # tópico de N perguntas (seed fixa) em vez das 508 completas
+    limite = int(os.getenv("RAGAS_LIMITE", "0"))
+    if limite:
+        dados = amostra_estratificada(dados, limite)
 
     dados_formatados = {
         "question": [d["question"] for d in dados],
@@ -276,33 +289,38 @@ def fase_3_avaliar_com_ragas():
     
     dataset_hf = Dataset.from_dict(dados_formatados)
 
-    print(f"A analisar {len(dados)} perguntas... (Isto consome tokens OpenAI)")
+    print(f"A analisar {len(dados)} perguntas... (juiz: {MODEL_EVALUATOR} via {LLM_PROVIDER})")
     
+    caminho_logs_txt, caminho_logs_juiz = ativar_logs_juiz()
+    print(f"Logs do juiz: {caminho_logs_juiz} e {caminho_logs_txt}")
+
     try:
         resultado = evaluate(
             dataset=dataset_hf,
             metrics=[
-                context_precision,
+                context_precision_topk,
                 context_recall,
                 faithfulness,
-                answer_relevancy
+                answer_relevancy_cfg,
             ],
-            llm=juiz_llm,
+            llm=juiz_llm_ragas,
             embeddings=juiz_embeddings,
-            run_config=RunConfig(timeout=300, max_workers=8)
+            run_config=JUIZ_RUN_CONFIG,
         )
         
         print("\n=== PONTUAÇÃO GLOBAL (RAGAS SCORE) ===")
         print(resultado)
         
         df = resultado.to_pandas()
-        
+        resumir_juiz(caminho_logs_juiz, df)
+
         # Juntar a Dificuldade e Tópico no CSV final
         df['dificuldade'] = [d.get("dificuldade", "N/A") for d in dados]
         df['topico'] = [d.get("topico", "N/A") for d in dados]
+        df['alvos'] = [" | ".join(d.get("alvos", [])) for d in dados]
         
         df.to_csv(RESULTS_CSV, index=False)
-        print(f"\n✅ Relatório detalhado guardado em: {RESULTS_CSV}")
+        print(f"\n Relatório detalhado guardado em: {RESULTS_CSV}")
         print("Podes agrupar a coluna 'topico' no Excel para veres onde o modelo está a falhar mais!")
         
     except Exception as e:
@@ -310,18 +328,17 @@ def fase_3_avaliar_com_ragas():
 
 
 if __name__ == "__main__":
-    print("MENU DE AVALIAÇÃO RAGAS (ALTO VOLUME):")
-    print("1. Gerar Dataset Extenso (OpenAI) - Corre isto SÓ UMA VEZ!")
-    print("2. Recolher Respostas e Contextos Locais (Ollama) - Corre após alterar/repopular a DB")
-    print("3. Executar Avaliação Ragas e Gerar Relatório CSV")
-    
-    escolha = input("\nEscolhe uma opção (1/2/3): ")
-    
-    if escolha == "1":
-        fase_1_gerar_ground_truth()
-    elif escolha == "2":
+    parser = argparse.ArgumentParser(description="Avaliação RAGAS do RAG (alto volume).")
+    parser.add_argument(
+        "--fase",
+        type=int,
+        choices=[2, 3],
+        required=True,
+        help="2: recolhe respostas/contextos via orquestrador (Ollama). 3: avalia com RAGAS e gera o CSV.",
+    )
+    args = parser.parse_args()
+
+    if args.fase == 2:
         fase_2_executar_rag_local()
-    elif escolha == "3":
-        fase_3_avaliar_com_ragas()
     else:
-        print("Opção inválida.")
+        fase_3_avaliar_com_ragas()

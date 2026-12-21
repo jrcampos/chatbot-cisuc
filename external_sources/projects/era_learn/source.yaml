@@ -1,0 +1,41 @@
+# ERA-LEARN: joint calls of European R&I partnerships open to Portuguese research organisations.
+# Everything this source declares; a policy it omits comes from common/config/source_defaults.yaml.
+
+sources:
+  - name: "era_learn"
+    plugin: "external_sources.projects.era_learn.calls:EraLearnCalls"
+    record_kind: "call"
+    base_url: "https://www.era-learn.eu/network-information/call-calendar"
+    description: "ERA-LEARN: open and announced joint calls of European R&I partnerships (ERA-NETs, co-funded partnerships) open to higher-education and research organisations"
+    licence: "Published by ERA-LEARN, a Horizon Europe support action (no reuse terms published); reused with attribution and a link to the joint call page"
+    attribution: "Source: ERA-LEARN (era-learn.eu)"
+    source_page: {kind: "call_page", title: "ERA-LEARN joint call page"}
+
+specs:
+  fields:
+    # Field spec of an ERA-LEARN joint call page (built by calls.py). Event dates are dd/mm/yyyy;
+    # deadline is the first one (the pre-proposal deadline of a two-stage call).
+    source: era_learn
+    transform_modules: [external_sources.projects.era_learn.calls]
+
+    finalizers: [derive_status]
+
+    fields:
+      url:
+        - {to: natural_key, parse: [era_learn_key]}
+        - {to: source_url, parse: [strip]}
+      title: [{to: title, parse: [strip]}]
+      network: [{to: details.network, parse: [strip], may_be_empty: true}]
+      website: [{to: details.apply_url, parse: [strip], may_be_empty: true}]
+      summary: [{to: description, parse: [strip]}]
+      state:
+        - {to: status, parse: [strip]}
+        - {to: details.source_status, parse: [strip]}
+      deadline: [{to: deadline_date, parse: [date_text], may_be_empty: true}]
+      events:
+        - {to: start_date, parse: [{get: {path: Launch date}}, date_text], may_be_empty: true}
+        - {to: details.timeline, parse: [deep_clean]}
+      research_fields: [{to: details.tags, parse: [string_list], may_be_empty: true}]
+      target_groups: [{to: details.beneficiary_types, parse: [string_list], may_be_empty: true}]
+      countries: [{to: details.participating_countries, parse: [string_list]}]
+      portuguese_funders: [{to: details.portuguese_funders, parse: [string_list]}]

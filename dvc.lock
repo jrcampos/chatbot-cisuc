@@ -1,0 +1,44 @@
+schema: '2.0'
+stages:
+  preprocessing:
+    cmd: ./scripts/run-preprocessing-data.sh
+    deps:
+    - path: config/chatbot-common.env
+      hash: md5
+      md5: 30ebab01eef614bb42be88a6e14a3ac2
+      size: 246
+    - path: config/preprocessing.env
+      hash: md5
+      md5: 829b220eba908d237f397daa9345da9e
+      size: 227
+    - path: preprocessing
+      hash: md5
+      md5: 2e14abfbb9e2198ea080ec366588bf90.dir
+      size: 230486
+      nfiles: 36
+    - path: scripts/run-enhancement.sh
+      hash: md5
+      md5: c0b3073ba3e6aa40438b694523ee5e76
+      size: 582
+      isexec: true
+    - path: scripts/run-ingestion.sh
+      hash: md5
+      md5: 6af8375580e5fc79ce500572cfd26375
+      size: 641
+      isexec: true
+    - path: scripts/run-preprocessing-data.sh
+      hash: md5
+      md5: 5c118583be6573f1243c18b64075fb5b
+      size: 175
+      isexec: true
+    outs:
+    - path: .local/enriched
+      hash: md5
+      md5: da902d11052e48063f137080c928a150.dir
+      size: 5721350
+      nfiles: 9
+    - path: .local/raw
+      hash: md5
+      md5: eb03da702dd8177767d8ef4484735a44.dir
+      size: 71179877
+      nfiles: 83

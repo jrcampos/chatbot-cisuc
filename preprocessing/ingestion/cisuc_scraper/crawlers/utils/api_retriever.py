@@ -68,7 +68,7 @@ class APIRetriever:
             
         Returns:
             dict[str, Any] | None: A consolidated dictionary containing all retrieved items, 
-                                   or None if the initial request failed.
+                                   or None if any page failed.
         """
         try:
             url = f"{self.base_url}/{endpoint}"
@@ -76,7 +76,9 @@ class APIRetriever:
             payload: dict[str, Any] = {}
             params: dict[str, Any] = {
                 "page": 1,
-                "per_page": 100
+                # The CISUC server returns HTTP 500 when a response nears 5 MB
+                # (api-publications page 1 at 100 per page), so keep pages small.
+                "per_page": 25
             }
             responses: dict[str, Any] = {"data": []}
 
@@ -139,7 +141,7 @@ class APIRetriever:
                     logger.error(
                         f"Failed to fetch page {params['page']} of {endpoint}. Status code: {response.status_code}"
                     )
-                    break
+                    return None
             
             return responses    
         

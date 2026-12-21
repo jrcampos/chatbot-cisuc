@@ -1,0 +1,183 @@
+# Portugal 2030: avisos of every thematic and regional programme, and the annual plan's planned avisos.
+# Everything this source declares; a policy it omits comes from common/config/source_defaults.yaml.
+
+sources:
+  - name: "portugal2030"
+    plugin: "external_sources.projects.portugal2030.calls:Portugal2030Calls"
+    record_kind: "call"
+    base_url: "https://portugal2030.pt/avisos/"
+    description: "Portugal 2030 (EU cohesion funds in Portugal): open and scheduled avisos of every thematic and regional programme, and the planned avisos of the annual plan"
+    licence: "Public-administration information published by AD&C on portugal2030.pt; reused with attribution and a link to the aviso"
+    attribution: "Source: Portugal 2030 — Agência para o Desenvolvimento e Coesão (portugal2030.pt)"
+    source_page: {kind: "call_document", title: "Portugal 2030 aviso"}
+
+specs:
+  fields:
+    # Field spec of a launched Portugal 2030 aviso (flattened by calls.py).
+    # The description is read from the aviso PDF by the document layer (source.yaml `document_fields`).
+    source: portugal2030
+    timezone: Europe/Lisbon
+    transform_modules: [external_sources.projects.portugal2030.calls]
+
+    finalizers: [derive_status]
+
+    fields:
+      kind: {ignore: "payload shape (aviso | plan), picks the field spec"}
+      code:
+        - {to: natural_key, parse: [pt2030_key]}
+        - {to: details.call_identifier, parse: [strip]}
+      title: [{to: title, parse: [strip]}]
+      title_en: [{to: details.title_en, parse: [strip], may_be_empty: true}]
+      url: [{to: source_url, parse: [strip]}]
+      state:
+        - {to: status, parse: [strip]}
+        - {to: details.source_status, parse: [strip]}
+      updated_at: [{to: source_updated_at, parse: [local_datetime]}]
+      published: [{to: details.publication_date, parse: [local_datetime], may_be_empty: true}]
+      opens: [{to: start_date, parse: [local_datetime]}]
+      closes: [{to: deadline_date, parse: [local_datetime]}]
+      decision_days: [{to: details.decision_days, parse: [number], may_be_empty: true}]
+      classification: [{to: details.classification, parse: [strip], may_be_empty: true}]
+      territorial_instrument: [{to: details.territorial_instrument, parse: [strip], may_be_empty: true}]
+      instrument_context: [{to: details.instrument_context, parse: [strip], may_be_empty: true}]
+      programmes: [{to: details.programmes, parse: [deep_clean], may_be_empty: true}]
+      structure:
+        - {to: funding_amount, parse: [pt2030_budget], may_be_empty: true}
+        - {to: details.structure, parse: [deep_clean]}
+        - {to: details.funds, parse: [{pt2030_values: {keys: [fundoDesignacao]}}], may_be_empty: true}
+        - {to: details.priorities, parse: [{pt2030_values: {keys: [prioridadeDesignacao, objetivoEstrategicoDesignacao]}}], may_be_empty: true}
+        - to: details.tags
+          parse: [{pt2030_values: {keys: [objetivoEspecificoDesignacao, tipologiaAcaoDesignacao, tipologiaIntervencaoDesignacao, tipologiaOperacaoDesignacao]}}]
+          may_be_empty: true
+      documents: [{to: details.document_links, parse: [deep_clean], may_be_empty: true}]
+
+  plan:
+    # Field spec of a planned, not yet launched aviso (a plan sheet of the annual plan, flattened by
+    # calls.py). launch_window is when the aviso is expected to open, not a deadline.
+    source: portugal2030
+    timezone: Europe/Lisbon
+    transform_modules: [external_sources.projects.portugal2030.calls]
+
+    fields:
+      kind: {ignore: "payload shape (aviso | plan), picks the field spec"}
+      code:
+        - {to: natural_key, parse: [pt2030_key]}
+        - {to: details.plan_code, parse: [strip]}
+      title: [{to: title, parse: [strip]}]
+      url: [{to: source_url, parse: [strip]}]
+      state:
+        - {to: status, parse: [strip]}
+        - {to: details.source_status, parse: [strip]}
+      updated_at: [{to: source_updated_at, parse: [local_datetime]}]
+      launch_window:
+        - {to: start_date, parse: [{get: {path: from}}, iso_datetime]}
+        - {to: details.planned_launch_window, parse: [deep_clean]}
+      budget: [{to: funding_amount, parse: [number], may_be_empty: true}]
+      cofinancing_rate: [{to: details.cofinancing_rate_pct, parse: [number], may_be_empty: true}]
+      budget_by_programme: [{to: details.budget_by_programme, parse: [deep_clean], may_be_empty: true}]
+      nature: [{to: details.classification, parse: [strip], may_be_empty: true}]
+      modality: [{to: details.modality, parse: [string_list], may_be_empty: true}]
+      regions: [{to: details.regions, parse: [string_list], may_be_empty: true}]
+      beneficiaries: [{to: details.beneficiary_types, parse: [string_list], may_be_empty: true}]
+      funds: [{to: details.funds, parse: [string_list], may_be_empty: true}]
+      tags: [{to: details.tags, parse: [string_list], may_be_empty: true}]
+      documents: [{to: details.document_links, parse: [deep_clean], may_be_empty: true}]
+
+programmes:
+  # Portugal 2030 programmes, keyed by the brand the annual plan uses (accents removed); the label is
+  # the designation the avisos API uses, so launched and planned avisos name programmes alike.
+  programmes:
+    COMPETE2030: {label: "Programa Temático Inovação e Transição Digital"}
+    SUSTENTAVEL2030: {label: "Programa Temático para a Ação Climática e Sustentabilidade"}
+    PESSOAS2030: {label: "Programa Temático Demografia, Qualificações e Inclusão"}
+    MAR2030: {label: "Programa MAR2030"}
+    NORTE2030: {label: "Programa Regional do Norte 2021-2027"}
+    CENTRO2030: {label: "Programa Regional do Centro 2021-2027"}
+    LISBOA2030: {label: "Programa Regional de Lisboa 2021-2027"}
+    ALENTEJO2030: {label: "Programa Regional do Alentejo 2021-2027"}
+    ALGARVE2030: {label: "Programa Regional do Algarve 2021-2027"}
+    ACORES2030: {label: "Programa Regional dos Açores 2021-2027"}
+    MADEIRA2030: {label: "Programa Regional da Madeira 2021-2027"}
+    PAT2030: {label: "Programa Assistência Técnica"}
+    FAMI2030: {label: "Programa do Fundo para o Asilo, a Migração e a Integração 2021-2027"}
+
+scope:
+  # Avisos collected: those of a specific objective under which research centres apply or co-promote
+  # (research and innovation, smart-specialisation skills, STEP critical and clean technologies).
+  # Avisos of other objectives (urban development, housing, fisheries, energy efficiency, ...) are
+  # skipped. Matched as text against the aviso's objectives ("RSO1.1 - Promover a investigação ...").
+  specific_objectives:
+    - Promover a investigação e a inovação
+    - Competências para a especialização inteligente
+    - Desenvolvimento ou fabrico de tecnologias críticas
+    - Tecnologias limpas
+
+programme_profiles:
+  # Every programme publishes avisos and plan sheets in the same national templates.
+  defaults:
+    families: {call_specific: [aviso, plan_sheet]}
+  profiles: {}
+
+document_fields:
+  # Extraction from the Portugal 2030 templates. An aviso opens with label lines ("Apoio para",
+  # "Ações abrangidas por este aviso", "Entidades que se podem candidatar", ...; a colon is optional)
+  # and states "Finalidades e objetivos" before a standalone "Dotação" line. A plan sheet opens with
+  # "Resumo de Aviso do Plano Anual de Avisos" and states its purpose before "Programação".
+  families:
+    aviso:
+      roles: [call_specific]
+      fields:
+        description:
+          slice_from: '^Apoio para\b'
+          slice_to: '^Dotação:?\s*$'
+          parse: text
+          min_chars: 200
+          max_chars: 12000
+        document_eligibility:
+          target: details.document_eligibility
+          slice_from: '^Entidades que se podem candidatar'
+          slice_to: '^Área geográfica abrangida'
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+        document_specific_conditions:
+          target: details.document_specific_conditions
+          slice_from: '^Condições específicas'
+          parse: text
+          min_chars: 40
+          max_chars: 6000
+    plan_sheet:
+      roles: [call_specific]
+      fields:
+        description:
+          slice_from: '^Resumo de Aviso do Plano Anual'
+          slice_to: '^Programação'
+          parse: text
+          min_chars: 60
+          max_chars: 6000
+
+document_policy:
+  # The current aviso PDF and a plan sheet are read; annexes, earlier versions and guides stay links.
+  link_fields: [document_links]
+  ignore_url_patterns: ["mailto:", "javascript:"]
+  call_specific_markers: []
+  call_specific_text_patterns: ['^Aviso:', '^Ficha do aviso']
+  boilerplate_url_patterns: []
+  programme_level_url_patterns: []
+  fetch_roles: [call_specific]
+  max_bytes: 60000000
+
+verification_policy:
+  # One layer (the avisos API or the plan) plus the aviso PDF when it is read.
+  tolerance: 0.01
+  timezone: Europe/Lisbon
+  independent_groups: {api: portal, document: document}
+  fields:
+    title: {kind: text_presence}
+    deadline_date: {kind: date}
+
+quality_policy:
+  portugal2030:
+    required_fields: [title, status, source_url, description]
+    coverage_floor: {title: 1.0, status: 1.0, source_url: 1.0, description: 0.8, deadline_date: 0.6}
+    min_records_ratio: 0.5

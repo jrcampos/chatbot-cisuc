@@ -9,25 +9,16 @@ avaliação em tests/rag_ravluator.py (Fases 2/3), que compara as RESPOSTAS
 DO CHATBOT com este ground_truth; aqui valida-se o próprio ground_truth
 antes de ele ser usado como referência nessa avaliação.
 
-Como se sabe que texto gerou cada pergunta: generate_ground_truth.py não
-grava essa proveniência por pergunta, mas a amostragem e o agrupamento em
-lotes são inteiramente determinísticos (random.seed(42), mesma sequência de
-chamadas a random.shuffle/sample/choice sobre o mesmo corpus.json), e
-ragas_ground_truth.json é escrito pela mesma ordem em que os lotes são
-gerados. construir_plano(), abaixo, replica exatamente essa sequência sem
-chamar a OpenAI, para reconstruir, por posição, os documentos de origem de
-cada pergunta.
+Como se sabe que texto gerou cada pergunta: cada par guarda o seu lote
+("lote") e os ids dos documentos de origem ("fontes"), gravados por
+generate_ground_truth.py. O contexto é reconstruído a partir desses ids,
+com a mesma função (texto_para_prompt) e o mesmo limite de caracteres usados
+na geração. Se um id não existir no corpus.json atual, ou se o corpus tiver
+sido extraído noutra data, o script aborta: validar contra outro corpus daria
+vereditos sem sentido.
 
-Esta função tem de ser mantida manualmente em sincronia com a ordem de
-chamadas em generate_ground_truth.fase_1_gerar_ground_truth(): qualquer
-alteração aí (nova categoria, ordem diferente, meta diferente) tem de ser
-replicada aqui. atribuir_pares_aos_lotes() verifica esse alinhamento antes
-de qualquer chamada à OpenAI e aborta em vez de continuar silenciosamente
-se o número total de perguntas ou os tópicos gravados não baterem certo com
-o plano reconstruído.
-
-Cada lote é validado com uma chamada separada à OpenAI (mesmo modelo do
-gerador, OPENAI_MODEL_EVALUATOR), desta vez como verificador de factos, não
+Cada lote é validado com uma chamada separada ao modelo (o mesmo do
+gerador, escolhido por QA_LLM_PROVIDER), desta vez como verificador de factos, não
 gerador: recebe o mesmo texto-fonte do lote e as perguntas/respostas
 geradas a partir dele, e devolve um veredito por pergunta:
 
@@ -40,130 +31,129 @@ Nunca corrige automaticamente — para "parcialmente_suportado" e
 revisão manual. "erro_validacao" marca perguntas cujo veredito o modelo não
 devolveu (falha de parsing) — tratadas como sinalizadas, não como aprovadas.
 
-Retomável: o progresso é gravado em VALIDATION_FILE após cada lote. Se
-interrompido (Ctrl+C, ou limite diário de tokens atingido), correr de novo
-o mesmo comando continua a partir do último lote concluído, sem repetir
-chamadas já pagas. Nunca escreve em ragas_ground_truth.json — só lê.
+Retomável: os vereditos são gravados em <input>_validacao.json após cada
+lote, associados a (lote, pergunta). Correr de novo valida só as perguntas
+sem veredito (novas, regeneradas ou de um lote interrompido), sem repetir
+chamadas já pagas, e descarta vereditos de perguntas que foram retiradas. Nunca escreve em ragas_ground_truth.json — só lê.
 
 Output (em tests/qa_generation/output/, caminhos absolutos — não dependem do
 diretório a partir do qual o script é chamado):
-- ragas_ground_truth_validacao.json — veredito de todas as perguntas, mais o
-  marcador de retoma concluido_ate_lote.
+- ragas_ground_truth_validacao.json — veredito de cada pergunta, associado a
+  (lote, pergunta).
 - ragas_ground_truth_sinalizados.json — apenas os pares parcialmente_suportado/
   nao_suportado/erro_validacao, para revisão manual.
 
 Uso:
     python3 tests/qa_generation/validate_ground_truth.py
+    python3 tests/qa_generation/validate_ground_truth.py --input tests/qa_generation/output/estrategico.json
 """
 
+import argparse
 import json
-import random
+import os
 import sys
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(SCRIPT_DIR))
-import generate_ground_truth as ggt  # noqa: E402 — reutiliza env, constantes, montar_lotes, invocar_llm
+import generate_ground_truth as ggt  # noqa: E402 — reutiliza corpus, contexto e invocar_llm
 
 OUTPUT_DIR = SCRIPT_DIR / "output"
 GROUND_TRUTH_FILE = OUTPUT_DIR / "ragas_ground_truth.json"
-VALIDATION_FILE = OUTPUT_DIR / "ragas_ground_truth_validacao.json"
-FLAGGED_FILE = OUTPUT_DIR / "ragas_ground_truth_sinalizados.json"
 
 
-def construir_plano():
-    """Reconstrói a sequência exata de lotes gerados por
-    generate_ground_truth.fase_1_gerar_ground_truth(), sem chamar a OpenAI.
-    Ver nota de sincronização no docstring do módulo.
+def ficheiros_saida(ground_truth_file):
+    """Ficheiros de validação e de sinalizados, ao lado do ground truth validado."""
+    stem = ground_truth_file.with_suffix("")
+    return Path(f"{stem}_validacao.json"), Path(f"{stem}_sinalizados.json")
+
+
+def ficheiro_uso(ground_truth_file):
+    return Path(f"{ground_truth_file.with_suffix('')}_uso_validacao.json")
+
+
+def carregar_ground_truth(ground_truth_file):
+    with ground_truth_file.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def agrupar_por_lote(qa_pairs, indice):
+    """Agrupa os pares pelo lote de origem, pela ordem em que aparecem no ficheiro.
+
+    Aborta (RuntimeError) se algum par não tiver proveniência ou referir um
+    documento que não existe no corpus atual.
     """
-    categorias, corpus = ggt.agrupar_ficheiros()
-    random.seed(42)
-
-    plano = []
-
-    def adicionar(topico, ficheiros, meta_key, max_lote, baralhar=True, um_por_documento=False):
-        for lote, qtd in ggt.montar_lotes(ficheiros, ggt.META_PERGUNTAS[meta_key], max_lote, baralhar, um_por_documento):
-            plano.append({"topico": topico, "lote": lote, "qtd_pedir": qtd})
-
-    adicionar("Grupos", categorias["grupos"], "Grupos", 2)
-    adicionar("Pessoas", categorias["pessoas"], "Pessoas", 6, um_por_documento=True)
-    adicionar("Projetos", categorias["projetos"], "Projetos", 6, um_por_documento=True)
-    adicionar("Institucional", categorias["institucional"], "Institucional", 4)
-    adicionar("Artigos", categorias["artigos"], "Artigos", 6)
-    pares_pessoa_projeto = ggt.montar_pares_pessoa_projeto(corpus, n_pares=50)
-    adicionar("Estrategico", pares_pessoa_projeto, "Estrategico_PessoaProjeto", 4, baralhar=False)
-    adicionar("Estrategico", categorias["grupos"], "Estrategico_GrupoProjeto", 2)
-
-    return plano
-
-
-def carregar_qa_pairs():
-    with GROUND_TRUTH_FILE.open("r", encoding="utf-8") as f:
-        return json.load(f)["qa_pairs"]
-
-
-def atribuir_pares_aos_lotes(plano, qa_pairs):
-    """Fatia qa_pairs pela ordem do plano, associando a cada lote os seus
-    pares pergunta/resposta. Aborta (RuntimeError) em vez de prosseguir se o
-    total ou os tópicos não baterem certo — sinal de que
-    generate_ground_truth.py mudou desde a última geração, ou de que
-    ragas_ground_truth.json não corresponde a este corpus.json.
-    """
-    total_esperado = sum(lote["qtd_pedir"] for lote in plano)
-    if total_esperado != len(qa_pairs):
-        raise RuntimeError(
-            f"Desalinhamento: o plano reconstruído espera {total_esperado} perguntas, "
-            f"mas {GROUND_TRUTH_FILE.name} tem {len(qa_pairs)}. Não avançar — "
-            "confirma se generate_ground_truth.py ou corpus.json mudaram desde a última geração."
-        )
-
-    idx = 0
-    for lote in plano:
-        qtd = lote["qtd_pedir"]
-        pares_lote = qa_pairs[idx: idx + qtd]
-        topicos_no_lote = {p["topico"] for p in pares_lote}
-        if topicos_no_lote != {lote["topico"]}:
+    lotes = {}
+    for idx, par in enumerate(qa_pairs):
+        if "lote" not in par or "fontes" not in par:
             raise RuntimeError(
-                f"Desalinhamento no índice {idx}: esperava tópico {lote['topico']!r}, "
-                f"encontrado {topicos_no_lote}. Não avançar."
+                f"O par {idx} não tem 'lote'/'fontes'. Este ficheiro foi gerado por uma versão "
+                "anterior de generate_ground_truth.py, sem proveniência por pergunta."
             )
-        lote["pares"] = pares_lote
-        lote["indices"] = list(range(idx, idx + qtd))
-        idx += qtd
-    return plano
+        em_falta = [f for f in par["fontes"] if f not in indice]
+        if em_falta:
+            raise RuntimeError(f"O par {idx} refere documentos ausentes do corpus: {em_falta}")
+        lote = lotes.setdefault(par["lote"], {
+            "lote_id": par["lote"],
+            "topico": par["topico"],
+            "docs": [indice[f] for f in par["fontes"]],
+            "pares": [],
+            "indices": [],
+        })
+        lote["pares"].append(par)
+        lote["indices"].append(idx)
+    return list(lotes.values())
+
+
+def verificar_corpus(meta_gt, corpus):
+    gerado_com = meta_gt.get("corpus_extraido_em")
+    atual = corpus.get("_meta", {}).get("extracted_at")
+    if gerado_com and atual and gerado_com != atual:
+        raise RuntimeError(
+            f"O ground truth foi gerado com o corpus extraído em {gerado_com}, "
+            f"mas o corpus.json atual foi extraído em {atual}. Não avançar."
+        )
 
 
 def montar_prompt_validacao(lote):
-    contexto = ""
-    for nome_doc, texto_doc in lote["lote"]:
-        # Mesmo limite de 3000 caracteres usado na geração, para verificar
-        # exatamente o texto que o modelo viu ao gerar estas perguntas.
-        contexto += f"\n\n--- Doc: {nome_doc} ---\n" + texto_doc[:3000]
+    contexto = ggt.texto_para_prompt(lote["docs"])
 
     perguntas_texto = "\n".join(
-        f"{i + 1}. Pergunta: {p['question']}\n   Resposta: {p['ground_truth']}"
+        f"{i + 1}. Question: {p['question']}\n   Answer: {p['ground_truth']}"
         for i, p in enumerate(lote["pares"])
     )
 
-    system_prompt = """És um Verificador de Factos rigoroso.
-Vais receber documentos-fonte e uma lista numerada de pares pergunta/resposta
-alegadamente gerados exclusivamente a partir desses documentos.
+    system_prompt = """You are a rigorous Fact Checker.
+You will receive source documents and a numbered list of question/answer
+pairs that were supposedly generated only from those documents.
 
-Para cada par, verifica se a resposta é suportada pelo texto fornecido, sem
-inventar, extrapolar ou usar conhecimento externo ao texto.
+For each pair, check whether the answer is supported by the documents,
+without inventing, extrapolating or using knowledge outside them.
 
-Classifica cada par com um veredito:
-- "suportado": a resposta está completa e corretamente fundamentada no texto.
-- "parcialmente_suportado": parcialmente correta, incompleta ou imprecisa.
-- "nao_suportado": não fundamentada pelo texto (inventada, errada, ou sem relação).
+The questions will be asked to an assistant that searches a larger knowledge
+base and has never seen these documents. Also consider:
+- whether the question has a single correct answer: if the documents (for
+  example, a project's complete member list) show that another person or
+  project also fits the question and the answer leaves it out, the verdict
+  is "parcialmente_suportado";
+- if the question or the answer refers to "the text" or "the document"
+  instead of naming the entity, or if the answer claims that something does
+  not exist or is not mentioned, the verdict is "nao_suportado";
+- if the question or the answer is not in English, the verdict is
+  "nao_suportado".
 
-Para "parcialmente_suportado" e "nao_suportado", sugere a resposta correta em
-"sugestao_correcao", com base exclusivamente no texto fornecido. Para
-"suportado", usa null.
+Give each pair one verdict:
+- "suportado": the answer is complete and correctly grounded in the documents.
+- "parcialmente_suportado": partly correct, incomplete or imprecise.
+- "nao_suportado": not grounded in the documents (invented, wrong or unrelated).
 
-Devolve ESTRITAMENTE JSON com esta estrutura, com um veredito por cada
-pergunta fornecida, na mesma numeração:
+For "parcialmente_suportado" and "nao_suportado", write the correct answer,
+in English and based only on the documents, in "sugestao_correcao". For
+"suportado", use null.
+
+Return STRICTLY JSON with this structure, with one verdict per question
+given, using the same numbering:
 {
     "vereditos": [
         {"numero": 1, "veredito": "suportado", "sugestao_correcao": null}
@@ -171,13 +161,13 @@ pergunta fornecida, na mesma numeração:
 }
 """
 
-    human_prompt = f"{contexto}\n\n--- PARES A VERIFICAR ---\n{perguntas_texto}"
+    human_prompt = f"{contexto}\n\n--- PAIRS TO CHECK ---\n{perguntas_texto}"
     return system_prompt, human_prompt
 
 
 def validar_lote(lote):
     system_prompt, human_prompt = montar_prompt_validacao(lote)
-    resposta = ggt.invocar_llm(system_prompt, human_prompt)
+    resposta = ggt.invocar_llm(system_prompt, human_prompt, papel="validar")
     veredictos_por_numero = {
         v.get("numero"): v for v in resposta.get("vereditos", []) if isinstance(v.get("numero"), int)
     }
@@ -187,61 +177,95 @@ def validar_lote(lote):
         v = veredictos_por_numero.get(i + 1)
         resultados.append({
             "index": lote["indices"][i],
+            "lote": lote["lote_id"],
             "topico": par["topico"],
             "dificuldade": par["dificuldade"],
             "question": par["question"],
             "ground_truth": par["ground_truth"],
             "veredito": v.get("veredito", "erro_validacao") if v else "erro_validacao",
             "sugestao_correcao": v.get("sugestao_correcao") if v else None,
+            "avisos": par.get("avisos", []),
         })
     return resultados
 
 
-def carregar_progresso():
-    if VALIDATION_FILE.exists():
-        with VALIDATION_FILE.open("r", encoding="utf-8") as f:
-            dados = json.load(f)
-        return dados.get("concluido_ate_lote", 0), dados.get("resultados", [])
-    return 0, []
+def chave_par(par):
+    return (par.get("lote"), str(par.get("question", "")).strip())
 
 
-def gravar_progresso(concluido_ate_lote, resultados):
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    with VALIDATION_FILE.open("w", encoding="utf-8") as f:
-        json.dump({"concluido_ate_lote": concluido_ate_lote, "resultados": resultados}, f, indent=2, ensure_ascii=False)
+def carregar_resultados(validation_file):
+    if validation_file.exists():
+        with validation_file.open("r", encoding="utf-8") as f:
+            return json.load(f).get("resultados", [])
+    return []
 
+
+def gravar_resultados(validation_file, flagged_file, resultados, qa_pairs):
+    """Grava os vereditos pela ordem atual do ground truth, com os índices atuais."""
+    posicao = {chave_par(p): i for i, p in enumerate(qa_pairs)}
+    resultados = sorted(
+        (r for r in resultados if chave_par(r) in posicao), key=lambda r: posicao[chave_par(r)]
+    )
+    for r in resultados:
+        r["index"] = posicao[chave_par(r)]
+    with validation_file.open("w", encoding="utf-8") as f:
+        json.dump({"resultados": resultados}, f, indent=2, ensure_ascii=False)
     sinalizados = [r for r in resultados if r["veredito"] != "suportado"]
-    with FLAGGED_FILE.open("w", encoding="utf-8") as f:
+    with flagged_file.open("w", encoding="utf-8") as f:
         json.dump({"total_sinalizados": len(sinalizados), "sinalizados": sinalizados}, f, indent=2, ensure_ascii=False)
+    return resultados
 
 
-def fase_1b_validar_ground_truth():
+def fase_1b_validar_ground_truth(ground_truth_file=GROUND_TRUTH_FILE):
+    """Valida as perguntas que ainda não têm veredito.
+
+    Os vereditos ficam associados a (lote, pergunta): correr de novo valida só
+    perguntas novas ou regeneradas, e descarta vereditos de perguntas retiradas.
+    """
     print("\n--- FASE 1b: VALIDAÇÃO DO GROUND TRUTH ---")
-    qa_pairs = carregar_qa_pairs()
-    plano = atribuir_pares_aos_lotes(construir_plano(), qa_pairs)
+    ggt.verificar_configuracao()
+    validation_file, flagged_file = ficheiros_saida(ground_truth_file)
+    ground_truth = carregar_ground_truth(ground_truth_file)
+    qa_pairs = ground_truth["qa_pairs"]
+    corpus = ggt.carregar_corpus()
+    verificar_corpus(ground_truth.get("_meta", {}), corpus)
+    indice = ggt.indexar_documentos(ggt.construir_documentos(corpus))
+    ggt.USO.extend(json.loads(ficheiro_uso(ground_truth_file).read_text(encoding="utf-8"))["chamadas"]
+                   if ficheiro_uso(ground_truth_file).exists() else [])
 
-    concluido_ate_lote, resultados = carregar_progresso()
-    if concluido_ate_lote:
-        print(f"A retomar a partir do lote {concluido_ate_lote + 1}/{len(plano)} "
-              f"(progresso anterior em {VALIDATION_FILE.name}).")
+    resultados = gravar_resultados(validation_file, flagged_file, carregar_resultados(validation_file), qa_pairs)
+    feitos = {chave_par(r) for r in resultados}
+    pendentes = [p for p in qa_pairs if chave_par(p) not in feitos]
+    plano = agrupar_por_lote(pendentes, indice) if pendentes else []
+    posicao = {chave_par(p): i for i, p in enumerate(qa_pairs)}
+    print(f"{len(resultados)} perguntas já validadas; {len(pendentes)} por validar em {len(plano)} lotes.")
 
     for i, lote in enumerate(plano):
-        if i < concluido_ate_lote:
-            continue
-        print(f" -> A validar lote {i + 1}/{len(plano)} ({lote['topico']}, {len(lote['pares'])} perguntas)...")
+        lote["indices"] = [posicao[chave_par(p)] for p in lote["pares"]]
+        print(f" -> A validar lote {i + 1}/{len(plano)} ({lote['lote_id']}, {len(lote['pares'])} perguntas)...")
         try:
             resultados.extend(validar_lote(lote))
-            gravar_progresso(i + 1, resultados)
+            resultados = gravar_resultados(validation_file, flagged_file, resultados, qa_pairs)
         except Exception as e:
-            print(f"   [ERRO] Falha no lote {i + 1}: {e}")
-            print(f"   Progresso guardado até ao lote {i}/{len(plano)}. Corre o script de novo para retomar.")
+            print(f"   [ERRO] Falha no lote {lote['lote_id']}: {e}")
+            print("   Os vereditos já obtidos estão gravados. Corre o script de novo para continuar.")
+            ggt.gravar_uso(ficheiro_uso(ground_truth_file))
             return
 
     sinalizados = [r for r in resultados if r["veredito"] != "suportado"]
-    print(f"\n✅ VALIDAÇÃO CONCLUÍDA. {len(resultados)} perguntas verificadas.")
+    print(f"\n✅ VALIDAÇÃO CONCLUÍDA. {len(resultados)} perguntas com veredito.")
     print(f"   Suportadas: {len(resultados) - len(sinalizados)}")
-    print(f"   Sinalizadas para revisão: {len(sinalizados)} -> {FLAGGED_FILE.name}")
+    print(f"   Sinalizadas para revisão: {len(sinalizados)} -> {flagged_file.name}")
+    ggt.gravar_uso(ficheiro_uso(ground_truth_file))
 
 
 if __name__ == "__main__":
-    fase_1b_validar_ground_truth()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--input", type=Path, default=GROUND_TRUTH_FILE,
+                        help="Ground truth a validar; os resultados ficam ao lado, com sufixos _validacao/_sinalizados.")
+    parser.add_argument("--modelo", default=None,
+                        help="Modelo de validação para esta execução, em vez do configurado.")
+    args = parser.parse_args()
+    if args.modelo:
+        os.environ[ggt.VARIAVEL_MODELO[os.environ.get("QA_LLM_PROVIDER", "vertex")]["validar"]] = args.modelo
+    fase_1b_validar_ground_truth(args.input)

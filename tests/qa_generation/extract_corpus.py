@@ -32,10 +32,23 @@ as fronteiras entre artigos. O markdown de ingestão, por não ter passado
 pelo chunking, mantém um bloco `title:`/`date:`/`url:` por artigo,
 permitindo reconstrução exata.
 
-Extrai também, por pessoa, a lista de projetos em que a Chroma a associou
-(metadados Section=Projects + Item_Name). O `generate_ground_truth.py` usa
-essas ligações para construir pares pessoa<->projeto reais nas perguntas
-estratégicas.
+Extrai também as ligações entre entidades que o gerador usa nas perguntas
+estratégicas:
+
+- por pessoa, os projetos em que a Chroma a associou (metadados
+  Section=Projects + Item_Name) e os grupos a que pertence (lista
+  "Research Groups" do perfil, pelo acrónimo entre parênteses);
+- por projeto, a lista completa de membros associados (secção
+  "Associated Members").
+
+A ligação grupo<->projeto não existe como dado: deriva-se dos membros (um
+projeto liga-se a um grupo quando tem pelo menos um membro desse grupo).
+
+Limpeza aplicada ao texto, só para geração de perguntas: remove o menu de
+navegação do site, concatenado no início das páginas de grupo e
+institucionais, e exclui as páginas institucionais que são templates Vue não
+renderizados (marcadores `{{ ... }}`), cujo único conteúdo é ruído de
+interface como "There are no results for the desired criteria".
 
 Output: tests/qa_generation/corpus/corpus.json, incluindo uma chave `_meta`
 com a proveniência da extração (URL da Chroma, data, commit). O
@@ -64,19 +77,32 @@ OUTPUT_DIR = SCRIPT_DIR / "corpus"
 WORKSPACE_DIR = BASE_DIR / ".local"
 NEWS_MARKDOWN_FILE = WORKSPACE_DIR / "raw" / "news" / "markdown" / "news_combined.md"
 
-CHROMA_URL = os.environ["CHROMA_ANALYSIS_URL"]
-COLLECTION_NAME = os.environ["CHROMA_COLLECTION"]
-API_BASE = f"{CHROMA_URL}/api/v2/tenants/default_tenant/databases/default_database"
+GROUP_IDS = ("ac", "bai", "cms", "is", "ncs", "sse")
+
+# Menu de navegação do site, extraído como uma única linha sem separadores.
+NAV_MENU_RE = re.compile(r"The CentreOrganisationPeople.*?CISUC Day[ \t]*\n?")
+TEMPLATE_RE = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+# "- **Information Systems (IS):** ..." na lista "Research Groups" do perfil.
+PERSON_GROUP_RE = re.compile(
+    r"^- \*\*[^*\n]*\((" + "|".join(GROUP_IDS) + r")\):\*\*", re.MULTILINE | re.IGNORECASE
+)
+MEMBER_RE = re.compile(r"^- \*\*(.+?):\*\*", re.MULTILINE)
+MEMBERS_HEADER = "### Associated Members"
+
+
+def chroma_api_base() -> str:
+    return f"{os.environ['CHROMA_ANALYSIS_URL']}/api/v2/tenants/default_tenant/databases/default_database"
 
 
 def get_collection_id() -> str:
-    resp = requests.get(f"{API_BASE}/collections", timeout=30)
+    collection_name = os.environ["CHROMA_COLLECTION"]
+    resp = requests.get(f"{chroma_api_base()}/collections", timeout=30)
     resp.raise_for_status()
     for col in resp.json():
-        if col["name"] == COLLECTION_NAME:
+        if col["name"] == collection_name:
             return col["id"]
     raise SystemExit(
-        f"Coleção {COLLECTION_NAME!r} não encontrada em {CHROMA_URL}. "
+        f"Coleção {collection_name!r} não encontrada em {os.environ['CHROMA_ANALYSIS_URL']}. "
         "Confirma que a ChromaDB local está a correr e acessível."
     )
 
@@ -87,7 +113,7 @@ def fetch_all_chunks(collection_id: str) -> list[dict]:
     offset, limit = 0, 500
     while True:
         resp = requests.post(
-            f"{API_BASE}/collections/{collection_id}/get",
+            f"{chroma_api_base()}/collections/{collection_id}/get",
             json={"limit": limit, "offset": offset, "include": ["metadatas", "documents"]},
             timeout=60,
         )
@@ -136,6 +162,27 @@ def join_chunks(entity_chunks: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
+def strip_nav_menu(text: str) -> str:
+    return NAV_MENU_RE.sub("", text)
+
+
+def is_unrendered_template(text: str) -> bool:
+    return TEMPLATE_RE.search(text) is not None
+
+
+def person_groups(profile_text: str) -> list[str]:
+    """Acrónimos (em minúsculas, como os ids dos grupos) dos grupos do perfil."""
+    return sorted({g.lower() for g in PERSON_GROUP_RE.findall(profile_text)})
+
+
+def project_members(project_text: str) -> list[str]:
+    """Membros da secção "Associated Members", pela ordem em que aparecem, sem repetidos."""
+    start = project_text.find(MEMBERS_HEADER)
+    if start < 0:
+        return []
+    return list(dict.fromkeys(m.strip() for m in MEMBER_RE.findall(project_text[start:])))
+
+
 def build_corpus(chunks: list[dict]) -> dict:
     people_chunks: dict[str, list[dict]] = defaultdict(list)
     project_chunks: dict[str, list[dict]] = defaultdict(list)
@@ -168,27 +215,39 @@ def build_corpus(chunks: list[dict]) -> dict:
 
         # news_article fica de fora: os artigos vêm do markdown de ingestão
 
+    people = []
+    for name, cs in sorted(people_chunks.items()):
+        text = join_chunks(cs)
+        people.append({
+            "name": name,
+            "text": text,
+            "projects": sorted(person_projects.get(name, set())),
+            "groups": person_groups(text),
+        })
+
+    projects = []
+    for name, cs in sorted(project_chunks.items()):
+        text = join_chunks(cs)
+        projects.append({"name": name, "text": text, "members": project_members(text)})
+
+    institutional = []
+    excluded_templates = []
+    for source, cs in sorted(institutional_chunks.items()):
+        text = join_chunks(cs)
+        if is_unrendered_template(text):
+            excluded_templates.append(source)
+            continue
+        institutional.append({"id": source.removesuffix(".md"), "text": strip_nav_menu(text)})
+
     return {
-        "people": [
-            {
-                "name": name,
-                "text": join_chunks(cs),
-                "projects": sorted(person_projects.get(name, set())),
-            }
-            for name, cs in sorted(people_chunks.items())
-        ],
-        "projects": [
-            {"name": name, "text": join_chunks(cs)}
-            for name, cs in sorted(project_chunks.items())
-        ],
+        "people": people,
+        "projects": projects,
         "groups": [
-            {"id": source.removeprefix("enriched_").removesuffix(".md"), "text": join_chunks(cs)}
+            {"id": source.removeprefix("enriched_").removesuffix(".md"), "text": strip_nav_menu(join_chunks(cs))}
             for source, cs in sorted(group_chunks.items())
         ],
-        "institutional": [
-            {"id": source.removesuffix(".md"), "text": join_chunks(cs)}
-            for source, cs in sorted(institutional_chunks.items())
-        ],
+        "institutional": institutional,
+        "excluded_templates": excluded_templates,
     }
 
 
@@ -239,13 +298,15 @@ def main() -> None:
     args = parser.parse_args()
 
     chunks = fetch_all_chunks(get_collection_id())
-    print(f"Chunks lidos de {CHROMA_URL}: {len(chunks)}")
+    print(f"Chunks lidos de {os.environ['CHROMA_ANALYSIS_URL']}: {len(chunks)}")
 
     corpus = build_corpus(chunks)
     corpus["articles"] = parse_articles(NEWS_MARKDOWN_FILE)
+    excluded_templates = corpus.pop("excluded_templates")
     corpus["_meta"] = {
-        "chroma_url": CHROMA_URL,
-        "collection": COLLECTION_NAME,
+        "chroma_url": os.environ["CHROMA_ANALYSIS_URL"],
+        "collection": os.environ["CHROMA_COLLECTION"],
+        "excluded_templates": excluded_templates,
         "chunks": len(chunks),
         "extracted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_commit": git_commit(),
@@ -262,6 +323,9 @@ def main() -> None:
     print(f"Institucional: {len(corpus['institutional'])}")
     print(f"Artigos: {len(corpus['articles'])}")
     print(f"Pares pessoa<->projeto: {pares}")
+    sem_grupo = sum(1 for p in corpus["people"] if not p["groups"])
+    print(f"Pessoas sem grupo identificado: {sem_grupo}")
+    print(f"Páginas institucionais excluídas (templates): {excluded_templates}")
     print(f"Corpus escrito em: {args.output}")
 
 

@@ -54,21 +54,27 @@ if [[ -n "$PROVIDED_CHROMA_ANALYSIS_URL" ]]; then
   export CHROMA_ANALYSIS_URL="$PROVIDED_CHROMA_ANALYSIS_URL"
 fi
 
+# The repository's virtualenv holds the evaluation dependencies (google-genai); fall back to python3.
+PYTHON=python3
+if [[ -x .venv/bin/python ]]; then
+  PYTHON=.venv/bin/python
+fi
+
 for STAGE in "${STAGES[@]}"; do
   echo "Running evaluation stage: $STAGE"
 
   case "$STAGE" in
     extract)
-      python3 tests/qa_generation/extract_corpus.py "${EXTRA_ARGS[@]}"
+      "$PYTHON" tests/qa_generation/extract_corpus.py "${EXTRA_ARGS[@]}"
       ;;
     generate)
-      python3 tests/qa_generation/generate_ground_truth.py "${EXTRA_ARGS[@]}"
+      "$PYTHON" tests/qa_generation/generate_ground_truth.py "${EXTRA_ARGS[@]}"
       ;;
     validate)
-      python3 tests/qa_generation/validate_ground_truth.py "${EXTRA_ARGS[@]}"
+      "$PYTHON" tests/qa_generation/validate_ground_truth.py "${EXTRA_ARGS[@]}"
       ;;
     evaluate)
-      python3 tests/rag_ravluator.py "${EXTRA_ARGS[@]}"
+      "$PYTHON" tests/rag_ravluator.py "${EXTRA_ARGS[@]}"
       ;;
   esac
 done
